@@ -54,7 +54,7 @@ else
                     <small>@selected.Result.Model.Provider</small>
                 </div>
                 <dl class="selection-metrics">
-                    <div><dt>Adjusted IQ</dt><dd>@Number(selected.AdjustedIntelligence, "0.0")</dd></div>
+                    <div><dt>Modeled capability</dt><dd>@Number(selected.AdjustedIntelligence, "0.0")</dd></div>
                     <div><dt>Success</dt><dd>@Percent(selected.Result.EffectiveSuccessRate)</dd></div>
                     <div><dt>EV / 1k</dt><dd>@Currency(selected.ExpectedValueUsd)</dd></div>
                     <div><dt>Economic cost / 1k</dt><dd>@Currency(selected.TotalEconomicCostUsd)</dd></div>
@@ -81,39 +81,68 @@ else
             </div>
 
             <div class="radzen-chart-shell" @key="_selectedChart">
+                @if (UsesProviderColors)
+                {
+                    <div class="provider-color-legend" aria-label="Model provider colors">
+                        <span class="provider-legend-caption">Provider colors</span>
+                        @foreach (var provider in _providerSeries)
+                        {
+                            <span><i style="background: @provider.Color"></i>@provider.Provider</span>
+                        }
+                        @if (_selectedChart == ChartKind.ValueFrontier)
+                        {
+                            <span><i class="eligible-key"></i>Eligible bubble</span>
+                            <span><i class="excluded-key"></i>Excluded diamond</span>
+                        }
+                        @if (_selectedChart == ChartKind.CostValue)
+                        {
+                            <span><i class="cost-band-key"></i>Cost-band leader</span>
+                            <span><i class="cost-frontier-key"></i>Pareto frontier</span>
+                        }
+                    </div>
+                }
                 @switch (_selectedChart)
                 {
                     case ChartKind.ValueFrontier:
                         <div class="chart-stage standard-stage">
                             <RadzenChart SeriesClick="@HandleSeriesClick" AllowSeriesHover="true" Animate="true">
-                                <RadzenBubbleSeries TItem="VisualizationPoint" Data="@_points.Where(point => point.Result.IsEligible)"
-                                                    CategoryProperty="AdjustedIntelligence" ValueProperty="ExpectedValueLabelCoordinate"
-                                                    SizeProperty="SuccessPerDollar" MinSize="6" MaxSize="25"
-                                                    Title="Eligible models" Fill="#b6d94c" Stroke="#e8ff9a">
-                                    <ChildContent>
-                                        <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
-                                                                Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
-                                                                AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#e8ff9a" />
-                                    </ChildContent>
-                                    <TooltipTemplate Context="point">
-                                        <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>EV @Currency(point.ExpectedValueUsd)</span><span>IQ @Number(point.AdjustedIntelligence, "0.0") · @Percent(point.EffectiveSuccessRate) success</span></div>
-                                    </TooltipTemplate>
-                                </RadzenBubbleSeries>
-                                @if (!_hideExcludedModels)
+                                @foreach (var provider in _providerSeries)
                                 {
-                                <RadzenScatterSeries TItem="VisualizationPoint" Data="@_points.Where(point => !point.Result.IsEligible)"
-                                                     CategoryProperty="AdjustedIntelligence" ValueProperty="ExpectedValueLabelCoordinate"
-                                                     Title="Excluded models" Fill="#81483f" Stroke="#e46e5a">
-                                    <ChildContent>
-                                        <RadzenMarkers Visible="true" MarkerType="MarkerType.Diamond" Size="7" Fill="#81483f" Stroke="#e46e5a" />
-                                        <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
-                                                                Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
-                                                                AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#e9a093" />
-                                    </ChildContent>
-                                    <TooltipTemplate Context="point">
-                                        <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>EV @Currency(point.ExpectedValueUsd)</span><span>@Percent(point.EffectiveSuccessRate) success · excluded</span></div>
-                                    </TooltipTemplate>
-                                </RadzenScatterSeries>
+                                    var eligiblePoints = provider.Points.Where(point => point.Result.IsEligible).ToArray();
+                                    @if (eligiblePoints.Length > 0)
+                                    {
+                                        <RadzenBubbleSeries TItem="VisualizationPoint" Data="@eligiblePoints"
+                                                            CategoryProperty="AdjustedIntelligence" ValueProperty="ExpectedValueLabelCoordinate"
+                                                            SizeProperty="SuccessPerDollar" MinSize="6" MaxSize="25"
+                                                            Title="@provider.Provider" Fill="@provider.Color" Stroke="#e8ff9a">
+                                            <ChildContent>
+                                                <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
+                                                                        Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
+                                                                        AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#e8ff9a" />
+                                            </ChildContent>
+                                            <TooltipTemplate Context="point">
+                                                <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@point.Result.Model.Provider</span><span>EV @Currency(point.ExpectedValueUsd)</span><span>Modeled capability @Number(point.AdjustedIntelligence, "0.0") · @Percent(point.EffectiveSuccessRate) success</span></div>
+                                            </TooltipTemplate>
+                                        </RadzenBubbleSeries>
+                                    }
+
+                                    var excludedPoints = provider.Points.Where(point => !point.Result.IsEligible).ToArray();
+                                    @if (!_hideExcludedModels && excludedPoints.Length > 0)
+                                    {
+                                        <RadzenScatterSeries TItem="VisualizationPoint" Data="@excludedPoints"
+                                                             CategoryProperty="AdjustedIntelligence" ValueProperty="ExpectedValueLabelCoordinate"
+                                                             Title="@provider.Provider" Fill="@provider.Color" Stroke="#e46e5a">
+                                            <ChildContent>
+                                                <RadzenMarkers Visible="true" MarkerType="MarkerType.Diamond" Size="7" Fill="@provider.Color" Stroke="#e46e5a" />
+                                                <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
+                                                                        Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
+                                                                        AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#e9a093" />
+                                            </ChildContent>
+                                            <TooltipTemplate Context="point">
+                                                <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@point.Result.Model.Provider</span><span>EV @Currency(point.ExpectedValueUsd)</span><span>@Percent(point.EffectiveSuccessRate) success · excluded</span></div>
+                                            </TooltipTemplate>
+                                        </RadzenScatterSeries>
+                                    }
                                 }
                                 <RadzenLineSeries TItem="VisualizationPoint" Data="@_valueFrontier"
                                                   CategoryProperty="AdjustedIntelligence" ValueProperty="ExpectedValueUsd"
@@ -121,7 +150,7 @@ else
                                     <RadzenMarkers Visible="true" MarkerType="MarkerType.Square" Size="5" Fill="#0a0c0e" Stroke="#d9ff67" />
                                 </RadzenLineSeries>
                                 <RadzenCategoryAxis>
-                                    <RadzenAxisTitle Text="Adjusted intelligence" />
+                                    <RadzenAxisTitle Text="Modeled capability (transformed index)" />
                                     <RadzenGridLines Visible="true" Stroke="#252a2f" />
                                     <RadzenAxisCrosshair Visible="true" Stroke="#73849a" />
                                 </RadzenCategoryAxis>
@@ -130,7 +159,7 @@ else
                                     <RadzenGridLines Visible="true" Stroke="#252a2f" />
                                     <RadzenAxisCrosshair Visible="true" Stroke="#73849a" />
                                 </RadzenValueAxis>
-                                <RadzenLegend Position="LegendPosition.Bottom" />
+                                <RadzenLegend Visible="false" />
                                 <RadzenChartTooltipOptions HighlightDataPoint="true" Trigger="ChartTooltipTrigger.Point" />
                             </RadzenChart>
                         </div>
@@ -140,19 +169,26 @@ else
                         <div class="chart-stage standard-stage">
                             <RadzenChart SeriesClick="@HandleSeriesClick" AllowZoom="false" AllowPan="true" Animate="true">
                                 @* <RadzenChartTooltipOptions Shared="true" /> *@
-                                <RadzenBubbleSeries TItem="VisualizationPoint" Data="@_points.Where(point => point.TotalEconomicCostUsd > 0)"
-                                                    CategoryProperty="LogEconomicCost" ValueProperty="ExpectedValueLabelCoordinate"
-                                                    SizeProperty="SuccessPercent" MinSize="5" MaxSize="22"
-                                                    Title="Models (bubble = success)" Fill="#92a653" Stroke="#d9ff67">
-                                    <ChildContent>
-                                        <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
-                                                                Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
-                                                                AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#efffba" />
-                                    </ChildContent>
-                                    <TooltipTemplate Context="point">
-                                        <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@Currency(point.TotalEconomicCostUsd) cost → @Currency(point.ExpectedValueUsd) EV</span><span>@Percent(point.EffectiveSuccessRate) success</span></div>
-                                    </TooltipTemplate>
-                                </RadzenBubbleSeries>
+                                @foreach (var provider in _providerSeries)
+                                {
+                                    var plottablePoints = provider.Points.Where(point => point.TotalEconomicCostUsd > 0).ToArray();
+                                    @if (plottablePoints.Length > 0)
+                                    {
+                                        <RadzenBubbleSeries TItem="VisualizationPoint" Data="@plottablePoints"
+                                                            CategoryProperty="LogEconomicCost" ValueProperty="ExpectedValueLabelCoordinate"
+                                                            SizeProperty="SuccessPercent" MinSize="5" MaxSize="22"
+                                                            Title="@provider.Provider" Fill="@provider.Color" Stroke="#d9ff67">
+                                            <ChildContent>
+                                                <RadzenSeriesDataLabels Visible="@_showPointLabels" Formatter="@ExpectedValuePointLabel"
+                                                                        Position="DataLabelPosition.Auto" Appearance="DataLabelAppearance.Outline"
+                                                                        AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#efffba" />
+                                            </ChildContent>
+                                            <TooltipTemplate Context="point">
+                                                <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@point.Result.Model.Provider</span><span>@Currency(point.TotalEconomicCostUsd) cost → @Currency(point.ExpectedValueUsd) EV</span><span>@Percent(point.EffectiveSuccessRate) success</span></div>
+                                            </TooltipTemplate>
+                                        </RadzenBubbleSeries>
+                                    }
+                                }
                                 <RadzenLineSeries TItem="VisualizationPoint" Data="@_costBandEnvelope"
                                                   CategoryProperty="LogEconomicCost" ValueProperty="ExpectedValueUsd"
                                                   Title="Best EV in each cost band" Stroke="#efff7d" StrokeWidth="4">
@@ -181,7 +217,7 @@ else
                                     <RadzenAxisTitle Text="Expected value / 1k tasks"/>
                                     <RadzenGridLines Visible="true" Stroke="#252a2f"/>
                                 </RadzenValueAxis>
-                                <RadzenLegend Position="LegendPosition.Bottom"/>
+                                <RadzenLegend Visible="false"/>
                             </RadzenChart>
                         </div>
                         break;
@@ -189,12 +225,12 @@ else
                     case ChartKind.CostAnatomy:
                         <div class="chart-stage scroll-stage" style="--chart-height: @(CostChartHeight)px">
                             <RadzenChart SeriesClick="@HandleSeriesClick" Style="@($"height: {CostChartHeight}px")" ColorScheme="ColorScheme.Pastel">
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="ModelCostUsd" Title="Model" Fill="#b6d94c" />
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="ReviewCostUsd" Title="Review" Fill="#92a653" />
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="RetryCostUsd" Title="Retry" Fill="#5d7134" />
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="LatencyCostUsd" Title="Latency" Fill="#73849a" />
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="CriticalFailureCostUsd" Title="Critical failure" Fill="#e46e5a" />
-                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="BenignFailureCostUsd" Title="Benign failure" Fill="#81483f" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="ModelCostUsd" Title="Model" Fill="#b6d94c" Fills="@ProviderFills(_rankedByCost)" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="ReviewCostUsd" Title="Review" Fill="#92a653" Fills="@ProviderFills(_rankedByCost)" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="RetryCostUsd" Title="Retry" Fill="#5d7134" Fills="@ProviderFills(_rankedByCost)" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="LatencyCostUsd" Title="Latency" Fill="#73849a" Fills="@ProviderFills(_rankedByCost)" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="CriticalFailureCostUsd" Title="Critical failure" Fill="#e46e5a" Fills="@ProviderFills(_rankedByCost)" />
+                                <RadzenStackedBarSeries TItem="VisualizationPoint" Data="@_rankedByCost" CategoryProperty="ModelLabel" ValueProperty="BenignFailureCostUsd" Title="Benign failure" Fill="#81483f" Fills="@ProviderFills(_rankedByCost)" />
                                 <RadzenCategoryAxis Formatter="@CurrencyAxis"><RadzenGridLines Visible="true" Stroke="#252a2f" /></RadzenCategoryAxis>
                                 <RadzenValueAxis Width="240" />
                                 <RadzenLegend Position="LegendPosition.Bottom" />
@@ -205,7 +241,7 @@ else
                         break;
 
                     case ChartKind.CostPareto:
-                        <div class="pareto-provider-legend" aria-label="Model provider colors">
+                        <div class="provider-color-legend pareto-provider-legend" aria-label="Model provider colors">
                             <span><i class="quadrant-key"></i>Most attractive quadrant</span>
                             <span><i class="pareto-key"></i>Pareto line</span>
                             @foreach (var provider in _paretoProviders)
@@ -230,7 +266,7 @@ else
                                                                     AllowOverlap="false" OffsetX="5" OffsetY="-3" Fill="#e6e9e1" />
                                         </ChildContent>
                                         <TooltipTemplate Context="point">
-                                            <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@point.Result.Model.Provider</span><span>@Currency(point.TotalEconomicCostUsd) economic cost · @Number(point.AdjustedIntelligence, "0.0") adjusted IQ</span></div>
+                                            <div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>@point.Result.Model.Provider</span><span>@Currency(point.TotalEconomicCostUsd) economic cost · @Number(point.AdjustedIntelligence, "0.0") modeled capability</span></div>
                                         </TooltipTemplate>
                                     </RadzenScatterSeries>
                                 }
@@ -240,7 +276,7 @@ else
                                     <ChildContent>
                                         <RadzenMarkers Visible="true" Size="8" Fill="#080a0c" Stroke="#efff7d" />
                                     </ChildContent>
-                                    <TooltipTemplate Context="point"><div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>Pareto-efficient · @Currency(point.TotalEconomicCostUsd) cost · @Number(point.AdjustedIntelligence, "0.0") adjusted IQ</span></div></TooltipTemplate>
+                                    <TooltipTemplate Context="point"><div class="chart-tooltip"><strong>@point.ModelLabel</strong><span>Pareto-efficient · @Currency(point.TotalEconomicCostUsd) cost · @Number(point.AdjustedIntelligence, "0.0") modeled capability</span></div></TooltipTemplate>
                                 </RadzenLineSeries>
                                 <RadzenCategoryAxis Formatter="@LogCurrencyAxis">
                                     <RadzenAxisTitle Text="Total economic cost / 1k tasks · logarithmic" />
@@ -248,7 +284,7 @@ else
                                     <RadzenAxisCrosshair Visible="true" Stroke="#73849a" />
                                 </RadzenCategoryAxis>
                                 <RadzenValueAxis>
-                                    <RadzenAxisTitle Text="Adjusted intelligence" />
+                                    <RadzenAxisTitle Text="Modeled capability (transformed index)" />
                                     <RadzenGridLines Visible="true" Stroke="#252a2f" />
                                     <RadzenAxisCrosshair Visible="true" Stroke="#73849a" />
                                 </RadzenValueAxis>
@@ -273,7 +309,7 @@ else
                         <div class="chart-stage scroll-stage" style="--chart-height: @(DrilldownChartHeight)px">
                             <RadzenChart SeriesClick="@HandleSeriesClick" Style="@($"height: {DrilldownChartHeight}px")" Animate="true">
                                 <RadzenBarSeries TItem="DrilldownDatum" Data="@_drilldownData" CategoryProperty="Label" ValueProperty="Value"
-                                                 Title="@(_drilldownProvider is null ? "Provider average EV" : "Model EV")" Fill="#b6d94c">
+                                                 Title="@(_drilldownProvider is null ? "Provider average EV" : "Model EV")" Fill="#b6d94c" Fills="@DrilldownFills">
                                     <TooltipTemplate Context="item"><div class="chart-tooltip"><strong>@item.Label</strong><span>@Currency(item.Value) EV · @item.ModelCount model@(item.ModelCount == 1 ? "" : "s")</span></div></TooltipTemplate>
                                 </RadzenBarSeries>
                                 <RadzenCategoryAxis Formatter="@CurrencyAxis"><RadzenGridLines Visible="true" Stroke="#252a2f" /></RadzenCategoryAxis>
@@ -285,14 +321,17 @@ else
                     case ChartKind.ValueCandlestick:
                         <div class="chart-stage standard-stage">
                             <RadzenChart SeriesClick="@HandleSeriesClick" AllowZoom="false" AllowPan="true" Animate="true">
-                                <RadzenCandlestickSeries TItem="CandleDatum" Data="@_candles" CategoryProperty="Index"
-                                                        LowProperty="Low" OpenProperty="Open" HighProperty="High" CloseProperty="Close"
-                                                        Title="Value envelope" BullFill="#92a653" BullStroke="#d9ff67" BearFill="#81483f" BearStroke="#e46e5a">
-                                    <TooltipTemplate Context="item"><div class="chart-tooltip"><strong>@item.Model</strong><span>Net EV @Currency(item.Close) · gross @Currency(item.High)</span><span>Direct spend @Currency(Math.Abs(item.Open)) · downside @Currency(Math.Abs(item.Low))</span></div></TooltipTemplate>
-                                </RadzenCandlestickSeries>
+                                @foreach (var provider in _candleSeries)
+                                {
+                                    <RadzenCandlestickSeries TItem="CandleDatum" Data="@provider.Candles" CategoryProperty="Index"
+                                                            LowProperty="Low" OpenProperty="Open" HighProperty="High" CloseProperty="Close"
+                                                            Title="@provider.Provider" BullFill="@provider.Color" BullStroke="@provider.Color" BearFill="@provider.Color" BearStroke="@provider.Color">
+                                        <TooltipTemplate Context="item"><div class="chart-tooltip"><strong>@item.Model</strong><span>@item.Provider · Net EV @Currency(item.Close) · gross @Currency(item.High)</span><span>Direct spend @Currency(Math.Abs(item.Open)) · downside @Currency(Math.Abs(item.Low))</span></div></TooltipTemplate>
+                                    </RadzenCandlestickSeries>
+                                }
                                 <RadzenCategoryAxis Step="1" Formatter="@CandleCategoryAxis" LabelRotation="-45" />
                                 <RadzenValueAxis Formatter="@CurrencyAxis"><RadzenGridLines Visible="true" Stroke="#252a2f" /></RadzenValueAxis>
-                                <RadzenLegend Position="LegendPosition.Bottom" />
+                                <RadzenLegend Visible="false" />
                             </RadzenChart>
                         </div>
                         break;
@@ -342,8 +381,8 @@ else
                             <RadzenChart SeriesClick="@HandleSeriesClick" Style="@($"height: {RangeChartHeight}px")" Animate="true">
                                 <RadzenRangeBarSeries TItem="RangeDatum" Data="@_reliabilityRanges" CategoryProperty="Model"
                                                       MinProperty="FirstAttempt" MaxProperty="Effective" Title="Retry-policy uplift"
-                                                      Fill="#92a653" Stroke="#d9ff67">
-                                    <TooltipTemplate Context="item"><div class="chart-tooltip"><strong>@item.Model</strong><span>@Number(item.FirstAttempt, "0.0")% → @Number(item.Effective, "0.0")%</span><span>+@Number(item.Uplift, "0.0") points · @Number(item.ExpectedAttempts, "0.00") expected attempts</span></div></TooltipTemplate>
+                                                      Fill="#92a653" Fills="@ReliabilityFills" Stroke="#d9ff67">
+                                    <TooltipTemplate Context="item"><div class="chart-tooltip"><strong>@item.Model</strong><span>@item.Provider · @Number(item.FirstAttempt, "0.0")% → @Number(item.Effective, "0.0")%</span><span>+@Number(item.Uplift, "0.0") points · @Number(item.ExpectedAttempts, "0.00") expected attempts</span></div></TooltipTemplate>
                                 </RadzenRangeBarSeries>
                                 <RadzenCategoryAxis Width="250" />
                                 <RadzenValueAxis Min="0" Max="100" Formatter="@PercentAxis">
@@ -357,11 +396,14 @@ else
                     case ChartKind.SuccessBullet:
                         <div class="chart-stage scroll-stage" style="--chart-height: @(BulletChartHeight)px">
                             <RadzenChart SeriesClick="@HandleSeriesClick" Style="@($"height: {BulletChartHeight}px")" Animate="true">
-                                <RadzenBulletSeries TItem="BulletDatum" Data="@_bulletData" CategoryProperty="Model" ValueProperty="Success"
-                                                    TargetProperty="Target" MaxProperty="Maximum" Title="Effective success"
-                                                    Fill="#b6d94c" TargetStroke="#e46e5a"
-                                                    RangeThresholds="@(new double[] { 70, 85, 95, 100 })"
-                                                    RangeColors="@(new string[] { "#241d1c", "#2b2b23", "#27301f", "#344126" })" />
+                                @foreach (var provider in _bulletSeries)
+                                {
+                                    <RadzenBulletSeries TItem="BulletDatum" Data="@provider.Bullets" CategoryProperty="Model" ValueProperty="Success"
+                                                        TargetProperty="Target" MaxProperty="Maximum" Title="@provider.Provider"
+                                                        Fill="@provider.Color" TargetStroke="#e46e5a"
+                                                        RangeThresholds="@(new double[] { Summary.RequiredSuccessRate * 100, 100 }.Distinct().Order().ToArray())"
+                                                        RangeColors="@(new string[] { "#241d1c", "#2b2b23", "#27301f", "#344126" })" />
+                                }
                                 <RadzenCategoryAxis Min="0" Max="100" Formatter="@PercentAxis"><RadzenGridLines Visible="true" Stroke="#252a2f" /></RadzenCategoryAxis>
                                 <RadzenValueAxis Width="250" />
                             </RadzenChart>
@@ -383,7 +425,7 @@ else
                             <RadzenChart SeriesClick="@HandleSeriesClick" Animate="true">
                                 <RadzenDonutSeries TItem="ProviderShareDatum" Data="@_providerShares" CategoryProperty="Provider" ValueProperty="Value"
                                                    Title="Positive EV share" InnerRadius="120" SegmentGap="2" CornerRadius="4" ExplodeOffset="8"
-                                                   Fills="@(new string[] { "#d9ff67", "#b6d94c", "#92a653", "#73849a", "#5d7134", "#9b6350", "#81483f", "#4f657a", "#b49b5b", "#69726c" })">
+                                                   Fills="@ProviderShareFills">
                                     <TitleTemplate><div class="donut-title"><strong>@_providerShares.Count</strong><span>providers</span></div></TitleTemplate>
                                     <TooltipTemplate Context="item">
                                         <div class="chart-tooltip">
@@ -414,7 +456,7 @@ else
                                         <th scope="col">Success <small>higher is better</small></th>
                                         <th scope="col">EV / 1k <small>higher is better</small></th>
                                         <th scope="col">Direct cost <small>lower is better</small></th>
-                                        <th scope="col">Latency <small>lower is better</small></th>
+                                        <th scope="col">First-answer wait <small>lower is better</small></th>
                                         <th scope="col">Critical fail <small>lower is better</small></th>
                                         <th scope="col">Success / $ <small>higher is better</small></th>
                                     </tr>
@@ -436,7 +478,7 @@ else
                                             <td style="@HeatmapCellStyle(row.CapabilityScore)" title="@HeatmapCellTitle(row.CapabilityScore)">@Number(row.Point.AdjustedIntelligence, "0.0")</td>
                                             <td style="@HeatmapCellStyle(row.SuccessScore)" title="@HeatmapCellTitle(row.SuccessScore)">@Percent(row.Point.EffectiveSuccessRate)</td>
                                             <td style="@HeatmapCellStyle(row.ExpectedValueScore)" title="@HeatmapCellTitle(row.ExpectedValueScore)">@HeatmapCurrency(row.Point.ExpectedValueUsd)</td>
-                                            <td style="@HeatmapCellStyle(row.DirectCostScore)" title="@HeatmapCellTitle(row.DirectCostScore)">@HeatmapCurrency(row.Point.Result.ExpectedTotalDirectCostUsd)</td>
+                                            <td style="@HeatmapCellStyle(row.DirectCostScore)" title="@HeatmapCellTitle(row.DirectCostScore)">@HeatmapCurrency(row.Point.Result.DirectCostPerThousandTasksUsd)</td>
                                             <td class="@(row.LatencyScore is null ? "unavailable" : null)" style="@HeatmapCellStyle(row.LatencyScore)" title="@HeatmapCellTitle(row.LatencyScore)">@(row.Point.Result.Model.HasLatencyData ? $"{Number(row.Point.ExpectedLatencySeconds, "0.0")}s" : "—")</td>
                                             <td style="@HeatmapCellStyle(row.CriticalFailureScore)" title="@HeatmapCellTitle(row.CriticalFailureScore)">@PercentPrecise(row.Point.Result.CriticalFailureRate)</td>
                                             <td style="@HeatmapCellStyle(row.SuccessPerDollarScore)" title="@HeatmapCellTitle(row.SuccessPerDollarScore)">@Number(row.Point.SuccessPerDollar, "#,##0.#")</td>

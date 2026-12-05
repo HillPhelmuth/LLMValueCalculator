@@ -27,7 +27,7 @@ internal sealed record VisualizationPoint(
 
     public double AdjustedIntelligence => Result.AdjustedIntelligence;
     public double AdjustedIntelligenceLabelCoordinate => AdjustedIntelligence + LabelOffset;
-    public double ExpectedValueUsd => Result.ExpectedValuePerTaskUsd;
+    public double ExpectedValueUsd => Result.ExpectedValuePerThousandTasksUsd;
     public double ExpectedValueLabelCoordinate => ExpectedValueUsd + LabelOffset;
     public double TotalEconomicCostUsd => Costs.TotalEconomicCostUsd;
     public double LogEconomicCost => TotalEconomicCostUsd > 0 ? Math.Log10(TotalEconomicCostUsd) : double.NaN;
@@ -59,13 +59,13 @@ internal static class VisualizationChartData
             .Select((point, index) => point with { LabelOrdinal = index + 1 })
             .ToArray();
 
-    public static VisualizationCostBreakdown CreateCostBreakdown(RecommendationResult result) => new(
-        NonNegativeOrZero(result.ExpectedModelCostUsd),
-        NonNegativeOrZero(result.ExpectedReviewCostUsd),
-        NonNegativeOrZero(result.ExpectedRetryOverheadUsd),
-        IsFinite(result.ExpectedLatencyCostUsd) ? Math.Max(0, result.ExpectedLatencyCostUsd) : null,
-        NonNegativeOrZero(result.ExpectedCriticalFailureCostUsd),
-        NonNegativeOrZero(result.ExpectedBenignFailureCostUsd));
+    public static VisualizationCostBreakdown CreateCostBreakdown(RecommendationResult result)
+    {
+        var costs = result.Economics;
+        return new(costs.ModelCost, costs.ReviewCost, costs.RetryCost,
+            IsFinite(costs.LatencyCost) ? costs.LatencyCost : null,
+            costs.CriticalFailureLoss, costs.BenignFailureLoss);
+    }
 
     public static string CreateKey(ModelProfile model) => $"{model.Provider}\u001f{model.Name}";
 

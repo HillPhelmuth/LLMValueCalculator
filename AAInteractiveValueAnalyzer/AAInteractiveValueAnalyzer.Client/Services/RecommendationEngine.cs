@@ -7,8 +7,8 @@ namespace AAInteractiveValueAnalyzer.Client.Services;
 /// </summary>
 /// <remarks>
 /// CALIBRATION NOTE. Two scales meet inside the success model: the category-relevant Artificial
-/// Analysis capability index and modeled task difficulty. They are assumed commensurable on a
-/// shared 0-100 axis. That is a prior, not a measurement. Until it is fitted against an eval set,
+/// Analysis general index after transformation and modeled task difficulty. Their shared
+/// modeled point scale is assumed; published index values are a different axis. That is a prior, not a measurement. Until it is fitted against an eval set,
 /// every ranking this engine produces is a
 /// planning estimate. The constants most responsible for the shape of the output, and therefore
 /// the ones to fit first, are <see cref="TauBySensitivity"/>, the difficulty modifiers, and the
@@ -33,7 +33,7 @@ public class RecommendationEngine
         fixedProfile.Validate();
     }
 
-    public CalibrationProfile ActiveProfile => fixedProfile ?? CalibrationProfile.Baseline;
+    public CalibrationProfile ActiveProfile => fixedProfile ?? calibrationSettings!.EffectiveProfile;
     /// <summary>
     /// The analysis is normalized around task batches of this size when estimating cost, value, and throughput.
     /// </summary>
@@ -158,8 +158,8 @@ public class RecommendationEngine
         public readonly record struct Segment(double UpperBoundInclusive, double Slope);
 
         /// <summary>
-        /// Default curve: identity below 20, 2x from 20-40, 3x above 40. Matches the original
-        /// hard-coded transform exactly, so swapping to the configurable path changes no numbers.
+        /// Retained six-segment baseline with slopes 1, 1.4, 1.8, 2.2, 2.6, and 3.
+        /// This convex transform is a prior, not an empirically validated capability scale.
         /// </summary>
         public static IntelligenceCurveConfig Default { get; } = new(
         [
@@ -395,6 +395,7 @@ public class RecommendationEngine
             await calibrationSettings.InitializeAsync();
         var calibrationProfile = fixedProfile ?? calibrationSettings!.EffectiveProfile;
         var difficultyFactors = new List<string>();
+        var contributions = new List<DifficultyContribution>();
         var guardrailFactors = new List<string>();
         var categoryProfile = ResolveTaskCategoryProfile(inputs.TaskCategory);
         var criticalFailureExposureMultiplier = 1d;
@@ -403,15 +404,16 @@ public class RecommendationEngine
         var normalizedBaseDifficulty = difficulty;
         difficultyFactors.Add(baseDifficultyFactor);
 
-        AddPercentAdjustment(difficultyFactors, "Context", inputs.ContextRequirement, ContextAdjustments, normalizedBaseDifficulty, ref difficulty);
-        AddPercentAdjustment(difficultyFactors, "Reasoning", inputs.ReasoningDepth, ReasoningAdjustments, normalizedBaseDifficulty, ref difficulty);
-        AddPercentAdjustment(difficultyFactors, "Domain", inputs.DomainSpecificity, DomainAdjustments, normalizedBaseDifficulty, ref difficulty);
-        AddPercentAdjustment(difficultyFactors, "Tool use", inputs.ToolUse, ToolAdjustments, normalizedBaseDifficulty, ref difficulty);
-        AddPercentAdjustment(difficultyFactors, "Verifiability", inputs.Verifiability, VerifiabilityAdjustments, normalizedBaseDifficulty, ref difficulty);
-        AddPercentAdjustment(difficultyFactors, "Output", inputs.OutputConstraint, OutputAdjustments, normalizedBaseDifficulty, ref difficulty);
+        AddPercentAdjustment(difficultyFactors, "Context", inputs.ContextRequirement, ContextAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
+        AddPercentAdjustment(difficultyFactors, "Reasoning", inputs.ReasoningDepth, ReasoningAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
+        AddPercentAdjustment(difficultyFactors, "Domain", inputs.DomainSpecificity, DomainAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
+        AddPercentAdjustment(difficultyFactors, "Tool use", inputs.ToolUse, ToolAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
+        AddPercentAdjustment(difficultyFactors, "Verifiability", inputs.Verifiability, VerifiabilityAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
+        AddPercentAdjustment(difficultyFactors, "Output", inputs.OutputConstraint, OutputAdjustments, normalizedBaseDifficulty, ref difficulty, contributions);
 
         var categoryResidualPercent = GetCategoryResidualPercent(categoryProfile);
         ApplyPercentDelta(difficultyFactors, $"Task category: {categoryProfile.Name}", categoryResidualPercent, normalizedBaseDifficulty, ref difficulty, "category prior");
+        contributions.Add(new($"Category: {categoryProfile.Name}", categoryResidualPercent, normalizedBaseDifficulty * (categoryResidualPercent / 100d)));
 
         if (inputs.HasSilentFailureRisk)
         {
@@ -435,6 +437,7 @@ public class RecommendationEngine
 
         ApplyCategoryAdjustments(inputs, categoryProfile, guardrailFactors, ref criticalFailureExposureMultiplier, calibrationProfile);
 
+        var preClampDifficulty = difficulty;
         difficulty = Math.Clamp(difficulty, 0, 100);
         var tauKey = inputs.DifficultySensitivity.ToString().ToLowerInvariant();
         var tau = calibrationProfile.Tau.GetValueOrDefault(tauKey, TauBySensitivity.GetValueOrDefault(inputs.DifficultySensitivity, 5));
@@ -453,15 +456,23 @@ public class RecommendationEngine
                 criticalFailureExposureMultiplier, manualCostMultiplier, workloadCostMultiplier,
                 effectiveCostMultiplier, calibrationProfile, usesCalibrationOverrides))
             .OrderByDescending(x => x.IsEligible)
-            .ThenByDescending(x => x.ExpectedValuePerTaskUsd)
+            .ThenByDescending(x => x.ExpectedValuePerThousandTasksUsd)
             .ThenByDescending(x => x.EffectiveSuccessRate)
-            .ThenBy(x => x.ExpectedTotalDirectCostUsd)
+            .ThenBy(x => x.DirectCostPerThousandTasksUsd)
             .ToList();
 
         var eligible = results.Where(x => x.IsEligible).ToList();
 
         return new AnalysisSummary
         {
+            Catalog = modelCatalog.Provenance,
+            CostFitCompatibilityWarning = WorkloadCostEstimator.CompatibilityWarning(modelCatalog.Provenance),
+            RequiredSuccessRate = targetSuccess,
+            AllowedCriticalFailureRate = allowedCriticalFailure,
+            BaseDifficulty = normalizedBaseDifficulty,
+            PreClampDifficulty = preClampDifficulty,
+            EquivalentRawIntelligence = InvertIntelligenceCurve(difficulty, calibrationProfile),
+            DifficultyContributions = contributions,
             CalibrationProfileVersion = calibrationProfile.ProfileVersion,
             CalibrationProfileHash = calibrationProfile.ProfileHash,
             UsesCalibrationOverrides = usesCalibrationOverrides,
@@ -476,9 +487,9 @@ public class RecommendationEngine
             GuardrailFactors = guardrailFactors,
             Results = results,
             EligibleResults = eligible,
-            BestExpectedValue = eligible.OrderByDescending(x => x.ExpectedValuePerTaskUsd).FirstOrDefault(),
-            CheapestEligible = eligible.OrderBy(x => x.ExpectedTotalDirectCostUsd).FirstOrDefault(),
-            HighestQualityEligible = eligible.Where(x => x.ExpectedValuePerTaskUsd > 0).OrderByDescending(x => x.EffectiveSuccessRate).FirstOrDefault(),
+            BestExpectedValue = eligible.OrderByDescending(x => x.ExpectedValuePerThousandTasksUsd).FirstOrDefault(),
+            CheapestEligible = eligible.OrderBy(x => x.DirectCostPerThousandTasksUsd).FirstOrDefault(),
+            HighestQualityEligible = eligible.OrderByDescending(x => x.EffectiveSuccessRate).FirstOrDefault(),
             BestSuccessPerDollar = eligible.OrderByDescending(x => x.SuccessPerDollar).FirstOrDefault()
         };
     }
@@ -501,8 +512,7 @@ public class RecommendationEngine
         var reasons = new List<string>();
         const double batchSize = TaskBatchSize;
 
-        // Use the category-specific AA index when it is available. Coding and agentic indices are
-        // published on the same scale as the composite Intelligence Index.
+        // Specialized indices are evidence only; their scales have not been calibrated to this curve.
         var rawCapabilityScore = model.CapabilityIndexFor(inputs.TaskCategory);
         var capabilityIndexName = model.CapabilityIndexNameFor(inputs.TaskCategory);
         var adjustedIntelligence = profile.AdjustedIntelligence(rawCapabilityScore);
@@ -570,7 +580,7 @@ public class RecommendationEngine
         // CHANGED: cap the critical rate at the total failure mass. With the share saturated at 1
         // (silent-failure multiplier) and an exposure multiplier above 1 (e.g. the 1.35 agentic
         // term), the product could previously exceed (1 - effectiveSuccess), charging a model 135%
-        // of its failures as critical -- inflating EV penalties, the worst-case metric, and the
+        // of its failures as critical -- inflating EV penalties, expected critical-failure loss, and the
         // eligibility check beyond probability semantics. A model cannot fail critically more
         // often than it fails. Applied after every multiplier.
         criticalFailureRate = Math.Min(criticalFailureRate, 1 - effectiveSuccess);
@@ -578,24 +588,16 @@ public class RecommendationEngine
         var costPerSuccessfulTask = model.HasCostData ? expectedTotalDirectCost / effectiveSuccess : double.NaN;
         var successPerDollar = model.HasCostData ? effectiveSuccess / Math.Max(expectedTotalDirectCost, 0.000001) * batchSize : 0;
 
-        // NEW: latency. End-to-end seconds are the only cross-comparable latency figure (TTFT/TTFA
-        // diverge only by whether reasoning tokens are streamed, not by real work timing). The same
-        // effective model-cost factor that estimates relative token cost also scales latency: a
-        // smaller task requires fewer output/reasoning tokens and should complete sooner. Expected
-        // latency then scales with expected attempts, so a model that needs two tries waits twice. Latency is a
-        // cost, not a difficulty term -- it does not change whether the model *can* do the task --
-        // so it lives here in the value calculation, parallel to human-review cost.
-        // CHANGED: missing latency data now reports NaN, matching the missing-cost sentinel,
-        // instead of 0 -- a rendered "0.0s" reads as "instant and free". The EV sum still charges
-        // 0 in that case (latencyCostCharged): when latency is priced or capped the model is
-        // excluded below anyway, and when it is not, zero is the honest charge.
+        // Benchmark first-answer time is a proxy, not a workload measurement. Only expected
+        // attempts scale it; the cost fit has no evidence for latency scaling. Missing priced
+        // latency makes EV unknown and excludes the model. Unpriced latency charges zero.
         var expectedLatencySeconds = model.HasLatencyData
-            ? model.EndToEndResponseSeconds!.Value * effectiveCostMultiplier * expectedAttempts
+            ? model.MeanTimeToFirstAnswerTokenSeconds!.Value * expectedAttempts
             : double.NaN;
         var expectedLatencyCost = model.HasLatencyData
             ? expectedLatencySeconds * Math.Max(0, inputs.LatencyCostPerSecondUsd) * batchSize
             : double.NaN;
-        var latencyCostCharged = model.HasLatencyData ? expectedLatencyCost : 0d;
+        var latencyCostCharged = inputs.LatencyCostPerSecondUsd > 0 ? expectedLatencyCost : 0d;
 
         // Partial credit on the upside, mirroring the failure split below. A pass is subdivided into
         // a fully-correct "good" outcome (full value) and a degraded-but-acceptable one (reduced
@@ -635,22 +637,16 @@ public class RecommendationEngine
             ? Math.Max(0, inputs.BenignFailureCostPerThousandFailuresUsd) * benignFailureRate
             : double.NaN;
 
-        var expectedValue = model.HasCostData
-            ? blendedValuePerThousandSuccesses * effectiveSuccess
-              - expectedTotalDirectCost
-              - latencyCostCharged
-              - expectedCriticalFailureCost
-              - expectedBenignFailureCost
-            : double.NaN;
-        // NEW: downside exposure. The expected critical-failure cost over the batch, i.e. the part
-        // of failure that is genuinely harmful rather than merely a retry. This is identical to
-        // expectedCriticalFailureCost above; kept as a distinctly named output so the asymmetric-cost
-        // philosophy remains a number a reviewer can threshold on independent of the EV breakdown.
-        var worstCaseFailureCost = expectedCriticalFailureCost;
+        var economics = new EconomicBreakdown(
+            goodValuePerThousandSuccesses * effectiveSuccess * realizedGoodShare,
+            acceptableValuePerThousandSuccesses * effectiveSuccess * (1 - realizedGoodShare),
+            expectedModelCost, expectedReviewCost, expectedRetryOverhead, latencyCostCharged,
+            expectedCriticalFailureCost, expectedBenignFailureCost);
+        var expectedValue = economics.NetValue;
 
         if (!model.HasCostData)
         {
-            reasons.Add("No cost-per-task value was visible in the supplied cost chart.");
+            reasons.Add("No benchmark cost-per-task value is available for this model.");
         }
 
         if (effectiveSuccess < targetSuccess)
@@ -674,13 +670,13 @@ public class RecommendationEngine
             // A data gap must not become a competitive advantage. If latency is priced or gated and
             // we cannot measure this model's latency, exclude it the same way a model with no cost
             // data is excluded -- rather than scoring it as instantaneous and free.
-            reasons.Add("No latency data is available for this model, so it cannot be evaluated against the latency cost or limit.");
+            reasons.Add("No first-answer timing is available for this model, so it cannot be evaluated against the latency cost or limit.");
         }
         else if (model.HasLatencyData
             && !double.IsPositiveInfinity(inputs.MaxAcceptableLatencySeconds)
             && expectedLatencySeconds > inputs.MaxAcceptableLatencySeconds)
         {
-            reasons.Add($"Estimated latency {expectedLatencySeconds:n1}s exceeds the maximum acceptable {inputs.MaxAcceptableLatencySeconds:n1}s.");
+            reasons.Add($"Estimated first-answer wait {expectedLatencySeconds:n1}s exceeds the maximum acceptable {inputs.MaxAcceptableLatencySeconds:n1}s.");
         }
 
         var isEligible = reasons.Count == 0;
@@ -688,6 +684,9 @@ public class RecommendationEngine
 
         return new RecommendationResult
         {
+            FullSuccessBenefitPerThousandTasksUsd = economics.FullSuccessBenefit,
+            AcceptableSuccessBenefitPerThousandTasksUsd = economics.AcceptableSuccessBenefit,
+            LatencyIsPriced = inputs.LatencyCostPerSecondUsd > 0,
             CalibrationProfileVersion = profile.ProfileVersion,
             CalibrationProfileHash = profile.ProfileHash,
             UsesCalibrationOverrides = usesCalibrationOverrides,
@@ -705,24 +704,39 @@ public class RecommendationEngine
             ManualCostMultiplier = manualCostMultiplier,
             WorkloadCostMultiplier = workloadCostMultiplier,
             EffectiveCostMultiplier = effectiveCostMultiplier,
-            ExpectedModelCostUsd = expectedModelCost,
-            ExpectedReviewCostUsd = expectedReviewCost,
-            ExpectedRetryOverheadUsd = expectedRetryOverhead,
-            ExpectedTotalDirectCostUsd = expectedTotalDirectCost,
-            CostPerSuccessfulTaskUsd = costPerSuccessfulTask,
+            ModelCostPerThousandTasksUsd = expectedModelCost,
+            ReviewCostPerThousandTasksUsd = expectedReviewCost,
+            RetryCostPerThousandTasksUsd = expectedRetryOverhead,
+            DirectCostPerThousandTasksUsd = expectedTotalDirectCost,
+            CostPerThousandSuccessfulTasksUsd = costPerSuccessfulTask,
             RealizedGoodOutcomeShare = realizedGoodShare,
             BlendedValuePerThousandSuccessesUsd = blendedValuePerThousandSuccesses,
-            ExpectedValuePerTaskUsd = expectedValue,
-            ExpectedCriticalFailureCostUsd = expectedCriticalFailureCost,
-            ExpectedBenignFailureCostUsd = expectedBenignFailureCost,
-            WorstCaseFailureCostUsd = worstCaseFailureCost,
+            ExpectedValuePerThousandTasksUsd = expectedValue,
+            CriticalFailureLossPerThousandTasksUsd = expectedCriticalFailureCost,
+            BenignFailureLossPerThousandTasksUsd = expectedBenignFailureCost,
             ExpectedLatencySeconds = expectedLatencySeconds,
-            ExpectedLatencyCostUsd = expectedLatencyCost,
+            LatencyCostPerThousandTasksUsd = expectedLatencyCost,
             SuccessPerDollar = successPerDollar,
             IsEligible = isEligible,
             ExclusionReasons = reasons,
             RecommendationReason = recommendationReason
         };
+    }
+
+    /// <summary>Converts modeled capability points back to the published index axis.</summary>
+    public static double InvertIntelligenceCurve(double adjusted, CalibrationProfile profile)
+    {
+        if (!double.IsFinite(adjusted) || adjusted < 0) throw new ArgumentOutOfRangeException(nameof(adjusted));
+        double rawLower = 0, adjustedLower = 0;
+        foreach (var segment in profile.CurveSegments)
+        {
+            var upper = segment.Upper ?? double.PositiveInfinity;
+            var adjustedUpper = adjustedLower + (upper - rawLower) * segment.Slope;
+            if (adjusted <= adjustedUpper) return rawLower + (adjusted - adjustedLower) / segment.Slope;
+            rawLower = upper;
+            adjustedLower = adjustedUpper;
+        }
+        throw new InvalidOperationException("Capability curve has no terminal segment.");
     }
 
     /// <summary>
@@ -740,7 +754,7 @@ public class RecommendationEngine
     /// <summary>
     /// Returns the slope of the configured intelligence curve at a given point on the (already
     /// adjusted) difficulty axis. Difficulty lives on the adjusted scale, so we find the segment
-    /// whose adjusted span contains it and return that segment's slope.
+    /// whose modeled span contains it and return that segment's slope.
     /// </summary>
     private static double LocalCurveSlope(double adjustedPoint, CalibrationProfile profile)
     {
@@ -799,7 +813,8 @@ public class RecommendationEngine
         TEnum selected,
         IReadOnlyDictionary<TEnum, double> adjustments,
         double baseDifficulty,
-        ref double difficulty)
+        ref double difficulty,
+        List<DifficultyContribution> contributions)
         where TEnum : struct, Enum
     {
         if (!adjustments.TryGetValue(selected, out var adjustment))
@@ -809,6 +824,7 @@ public class RecommendationEngine
 
         var delta = baseDifficulty * (adjustment / 100d);
         difficulty += delta;
+        contributions.Add(new(label, adjustment, delta));
         notes.Add($"{label}: {selected.DisplayName()} ({adjustment:+0.##;-0.##;0}% of base = {delta:+0.0;-0.0;0.0})");
     }
 
@@ -973,7 +989,7 @@ public class RecommendationEngine
             return string.Join(" ", reasons);
         }
 
-        return $"Meets the hard constraints with {effectiveSuccess:P1} estimated success, {criticalFailureRate:P2} estimated critical-failure rate, {FormatCurrency(expectedTotalDirectCost)} expected direct cost per {TaskBatchSize:n0} tasks, {FormatCurrency(costPerSuccessfulTask)} cost per {TaskBatchSize:n0} successful tasks, and {FormatCurrency(expectedValue)} expected value per {TaskBatchSize:n0} tasks.";
+        return (expectedValue < 0 ? "Negative expected value under these assumptions. " : "") + $"Meets the hard constraints with {effectiveSuccess:P1} estimated success, {criticalFailureRate:P2} estimated critical-failure rate, {FormatCurrency(expectedTotalDirectCost)} expected direct cost per {TaskBatchSize:n0} tasks, {FormatCurrency(costPerSuccessfulTask)} cost per {TaskBatchSize:n0} successful tasks, and {FormatCurrency(expectedValue)} expected value per {TaskBatchSize:n0} tasks.";
     }
 
     /// <summary>

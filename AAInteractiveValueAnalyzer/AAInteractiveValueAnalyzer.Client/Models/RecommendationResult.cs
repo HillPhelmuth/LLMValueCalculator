@@ -2,6 +2,27 @@ namespace AAInteractiveValueAnalyzer.Client.Models;
 
 public sealed class RecommendationResult
 {
+    // Explicit batch units; legacy property names remain compatible with saved consumers.
+    public double ExpectedValuePerThousandTasksUsd { get => ExpectedValuePerTaskUsd; init => ExpectedValuePerTaskUsd = value; }
+    public double ModelCostPerThousandTasksUsd { get => ExpectedModelCostUsd; init => ExpectedModelCostUsd = value; }
+    public double ReviewCostPerThousandTasksUsd { get => ExpectedReviewCostUsd; init => ExpectedReviewCostUsd = value; }
+    public double RetryCostPerThousandTasksUsd { get => ExpectedRetryOverheadUsd; init => ExpectedRetryOverheadUsd = value; }
+    public double DirectCostPerThousandTasksUsd { get => ExpectedTotalDirectCostUsd; init => ExpectedTotalDirectCostUsd = value; }
+    public double CostPerThousandSuccessfulTasksUsd { get => CostPerSuccessfulTaskUsd; init => CostPerSuccessfulTaskUsd = value; }
+    public double LatencyCostPerThousandTasksUsd { get => ExpectedLatencyCostUsd; init => ExpectedLatencyCostUsd = value; }
+    public double CriticalFailureLossPerThousandTasksUsd { get => ExpectedCriticalFailureCostUsd; init => ExpectedCriticalFailureCostUsd = value; }
+    public double BenignFailureLossPerThousandTasksUsd { get => ExpectedBenignFailureCostUsd; init => ExpectedBenignFailureCostUsd = value; }
+    public double FullSuccessBenefitPerThousandTasksUsd { get; init; }
+    public double AcceptableSuccessBenefitPerThousandTasksUsd { get; init; }
+    public bool LatencyIsPriced { get; init; }
+    public OutcomeBreakdown Outcomes => new(EffectiveSuccessRate * RealizedGoodOutcomeShare,
+        EffectiveSuccessRate * (1 - RealizedGoodOutcomeShare),
+        Math.Max(0, 1 - EffectiveSuccessRate - CriticalFailureRate), CriticalFailureRate);
+    public EconomicBreakdown Economics => new(FullSuccessBenefitPerThousandTasksUsd, AcceptableSuccessBenefitPerThousandTasksUsd,
+        ModelCostPerThousandTasksUsd, ReviewCostPerThousandTasksUsd, RetryCostPerThousandTasksUsd,
+        LatencyIsPriced ? LatencyCostPerThousandTasksUsd : 0,
+        CriticalFailureLossPerThousandTasksUsd, BenignFailureLossPerThousandTasksUsd);
+    public bool HasNegativeExpectedValue => ExpectedValuePerThousandTasksUsd < 0;
     public string CalibrationProfileVersion { get; init; } = string.Empty;
     public string CalibrationProfileHash { get; init; } = string.Empty;
     public bool UsesCalibrationOverrides { get; init; }
@@ -33,7 +54,8 @@ public sealed class RecommendationResult
 
     public double ExpectedCriticalFailureCostUsd { get; init; }
     public double ExpectedBenignFailureCostUsd { get; init; }
-    public double WorstCaseFailureCostUsd { get; init; }
+    /// <summary>Compatibility alias: this is expected loss, not a worst-case bound.</summary>
+    public double WorstCaseFailureCostUsd { get => ExpectedCriticalFailureCostUsd; init => ExpectedCriticalFailureCostUsd = value; }
     public double ExpectedLatencySeconds { get; init; }
     public double ExpectedLatencyCostUsd { get; init; }
     public double SuccessPerDollar { get; init; }
@@ -44,6 +66,18 @@ public sealed class RecommendationResult
 
 public sealed class AnalysisSummary
 {
+    public CatalogProvenance Catalog { get; init; } = CatalogProvenance.Unknown;
+    public string CostFitCompatibilityWarning { get; init; } = string.Empty;
+    public double RequiredSuccessRate { get; init; }
+    public double AllowedCriticalFailureRate { get; init; }
+    public double BaseDifficulty { get; init; }
+    public double PreClampDifficulty { get; init; }
+    public double EquivalentRawIntelligence { get; init; }
+    public IReadOnlyList<DifficultyContribution> DifficultyContributions { get; init; } = [];
+    public bool AllEligibleModelsHaveNegativeValue => EligibleResults.Count > 0 && EligibleResults.All(x => x.HasNegativeExpectedValue);
+    public ModelEconomicComparison? CompareWithCheapest(RecommendationResult selected) =>
+        CheapestEligible is { } baseline ? ModelEconomicComparison.Between(selected, baseline) : null;
+
     public string CalibrationProfileVersion { get; init; } = string.Empty;
     public string CalibrationProfileHash { get; init; } = string.Empty;
     public bool UsesCalibrationOverrides { get; init; }

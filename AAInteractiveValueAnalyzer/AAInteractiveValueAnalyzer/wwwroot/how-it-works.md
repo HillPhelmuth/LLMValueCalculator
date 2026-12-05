@@ -59,19 +59,19 @@ effective difficulty =
   base task difficulty
   + workload adjustments
   + category prior
-  - guardrail reductions
+
 ```
 
 Workload adjustments include context size/noise, reasoning depth, domain specificity, tool use, verifiability, and output constraints.
 
-Model cost is also workload-aware. Context, reasoning depth, and tool use feed a log-linear factor fitted to median benchmark-cost shares from the Artificial Analysis Intelligence Index. Each share is normalized by its benchmark's Index weight, then the fitted factor is clamped to the observed range. Domain specificity, verifiability, and output constraints remain success/difficulty inputs rather than unsupported direct-cost assumptions. The manual AA adjustment multiplies this automatic factor, which also scales expected end-to-end latency before retries are applied.
+Model cost is also workload-aware. Context, reasoning depth, and tool use feed a log-linear factor fitted to median benchmark-cost shares from the Artificial Analysis Intelligence Index. Each share is normalized by its benchmark's Index weight, then the fitted factor is clamped to the observed range. Domain specificity, verifiability, and output constraints remain success/difficulty inputs rather than unsupported direct-cost assumptions. The manual AA adjustment multiplies this fitted cost approximation. Latency estimates the wait for an answer to start: the [Artificial Analysis Performance v3](https://artificialanalysis.ai/methodology/performance-benchmarking) mean time to first answer token multiplied by expected attempts. It includes reasoning before the answer, not the time to finish the response. Cost multipliers do not change it. If the measurement is unavailable (including in the bundled snapshot), models remain eligible only when latency is neither priced nor capped, subject to the other filters.
 
-Guardrails can reduce modeled difficulty or critical-failure exposure when they make failures easier to detect or recover from. Examples include representative eval sets, deterministic validation, strict schema output, supplied domain context, and human approval for high-risk actions.
+Guardrails affect modeled critical-failure exposure, not the current difficulty score. Representative-eval flags, eval-set size, and the supplied-context/RAG flag are informational. Deterministic validation and human approval reduce modeled critical risk; strict schema output adds a reduction only for extraction with validation.
 
-The model comparison then estimates:
+The model comparison starts with capability success (before the error floor and retries):
 
 ```text
-single-attempt success = sigmoid((adjusted model intelligence - effective difficulty) / tau)
+capability success = sigmoid((adjusted model intelligence - effective difficulty) / tau)
 ```
 
 `tau` is controlled by the sensitivity setting:
@@ -119,10 +119,10 @@ Each category can contribute:
 Examples:
 
 - Extraction with strict structured output and deterministic validation slightly reduces modeled critical-failure exposure.
-- Classification/routing without a representative eval set is flagged because labeled examples are usually important.
+- Representative-eval metadata records scenario context; it is not a measured pass rate or an automatic difficulty reduction.
 - Summarization may warn about omission or factual drift when silent-failure risk is disabled.
-- Code generation with deterministic validation and retries receives a lower category penalty because tests and compile checks improve recoverability.
-- Research/analysis without grounding warns about synthesis and hallucination risk.
+- Deterministic validation reduces modeled critical-failure exposure; retries use the correlated retry prior. Neither reduces the code-generation category residual.
+- Supplied grounding is important in real workloads, but the current RAG flag does not change estimates or add a research-category penalty.
 - Agentic workflows with weak tool-use settings or irreversible actions without human approval are flagged.
 
 ## How To Interpret Results
@@ -138,7 +138,7 @@ Rankings are then based on economics and quality:
 
 - Best expected value: highest estimated value per 1,000 tasks after costs and failures.
 - Cheapest eligible: lowest expected direct cost per 1,000 tasks among models that meet thresholds.
-- Highest quality eligible: strongest estimated success among positive-value eligible models.
+- Highest quality eligible: strongest estimated success among all eligible models. Negative expected value is flagged separately.
 - Best success per dollar: most modeled success per unit cost.
 
 No single ranking is always correct. For low-risk internal automation, success per dollar may matter most. For customer-facing or regulated workflows, eligibility, critical-failure exposure, and human review assumptions may matter more than direct cost.
@@ -154,7 +154,17 @@ The analyzer uses Artificial Analysis intelligence and cost values as assumption
 
 Critical failures are estimated from overall failure probability, a configured share of failures that are critical, and exposure multipliers from risk factors and guardrails.
 
-Retries are modeled as independent attempts. 
+Retries use diminishing independence (baseline decay 0.6) and a retry-resistant error floor (baseline 1%).
 
 Guardrails are modeled as coarse effects. A strong validator, weak validator, human reviewer, or eval set can have very different real-world impact depending on implementation quality.
 
+
+## Evidence, comparisons, and units
+
+All economic result amounts are USD per 1,000 input tasks unless explicitly labeled per incident, per second, or per 1,000 successful tasks. Full and acceptable success, benign failure, and critical failure partition all terminal outcomes. Their benefits and losses reconcile with model, review, retry, and latency costs to net expected value. Expected critical-failure loss is not a worst-case loss bound.
+
+Model details and CSV exports include the outcome breakdown and a comparison with the cheapest eligible model. Each delta is the selected model minus that baseline. Additional benefit minus additional direct spend, latency cost, and failure loss equals the net-value difference. With no eligible baseline, comparison fields are unavailable. Every eligible option can have negative value.
+
+Catalog evidence records the source, retrieval time, source-supplied benchmark version, and a content hash. Bundled data has unknown acquisition date and benchmark version. The nine-benchmark cost fit has its own fixed composition and an unrecorded benchmark version; compatibility remains unverified even when a live catalog version is known. The fit is retained, never silently refitted. Accounting envelopes and distributions across catalog models are not statistical confidence intervals.
+
+The difficulty-modifier research specification is in `CalibrationExperiments/docs/DIFFICULTY_MODIFIERS_STUDY.md`. This iteration does not change calibration coefficients or authorize experiments.

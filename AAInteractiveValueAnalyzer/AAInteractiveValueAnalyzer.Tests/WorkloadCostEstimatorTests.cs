@@ -109,7 +109,7 @@ public class WorkloadCostEstimatorTests
     }
 
     [Fact]
-    public async Task EngineAppliesCombinedFactorToModelCostAndLatencyBeforeAttemptsAndBatchSize()
+    public async Task EngineScalesModelCostButUsesUnscaledBenchmarkLatencyBeforeAttemptsAndBatchSize()
     {
         using var client = new HttpClient(new SingleModelHandler()) { BaseAddress = new Uri("https://example.test/") };
         var engine = new RecommendationEngine(new ModelCatalog(client), CalibrationProfile.Baseline);
@@ -131,7 +131,7 @@ public class WorkloadCostEstimatorTests
         var summary = await engine.Analyze(inputs);
         var result = Assert.Single(summary.Results);
         var expectedModelCost = 2d * summary.EffectiveCostMultiplier * result.ExpectedAttempts * RecommendationEngine.TaskBatchSize;
-        var expectedLatencySeconds = 10d * summary.EffectiveCostMultiplier * result.ExpectedAttempts;
+        var expectedLatencySeconds = 10d * result.ExpectedAttempts;
         var expectedLatencyCost = expectedLatencySeconds * inputs.LatencyCostPerSecondUsd * RecommendationEngine.TaskBatchSize;
 
         Assert.Equal(1.5, summary.ManualCostMultiplier, 12);
@@ -168,7 +168,7 @@ public class WorkloadCostEstimatorTests
                   "artificial_analysis_intelligence_index_cost": {
                     "cost_per_task": { "total_cost": 2.0 }
                   },
-                  "performance": { "median_end_to_end_response_time_seconds": 10.0 }
+                  "performance_v3": { "mean_time_to_first_answer_token_seconds": 10.0 }
                 }
               ]
             }

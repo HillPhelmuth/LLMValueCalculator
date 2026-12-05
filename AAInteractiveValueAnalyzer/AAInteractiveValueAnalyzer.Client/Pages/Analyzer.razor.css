@@ -1499,3 +1499,14 @@
         display: none;
     }
 }
+
+.analysis-evidence { margin: 0 0 1rem; padding: .8rem 1rem; border: 1px solid #38434a; border-radius: .6rem; color: #bac6ca; font-size: .85rem; }
+.analysis-evidence summary { cursor: pointer; color: #e5ecee; }
+.analysis-evidence p { margin-top: .7rem; }
+.snapshot-identity { overflow-wrap: anywhere; }
+.evidence-warning { padding: .8rem 1rem; border-left: 3px solid #e5af66; color: #f4d6aa; background: #332b22; }
+
+.analysis-evidence ul { padding-left: 1.4rem; }
+.analysis-evidence li { color: #bac6ca; }
+.modal-metric { min-width: 0; }
+.modal-metric strong { overflow-wrap: anywhere; }

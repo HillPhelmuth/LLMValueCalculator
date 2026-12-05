@@ -62,18 +62,22 @@ app.MapGet("api/models", async () =>
     using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient();
     client.DefaultRequestHeaders.Add("x-api-key", apiKey);
     var responseJson = await client.GetFromJsonAsync<ArtificialAnalysisResponse>("https://artificialanalysis.ai/api/v2/language/models/free");
-    var currentPage = responseJson.Pagination.Page;
-    var totalPages = responseJson.Pagination.TotalPages;
-    response.Models.AddRange(responseJson.Data!.Where(x => x.ArtificialAnalysisIntelligenceIndexCost is not null));
+    if (responseJson?.Data is null) return Results.Problem("The model provider returned no data.", statusCode: 502);
+    response.IntelligenceIndexVersion = responseJson.IntelligenceIndexVersion;
+    var totalPages = responseJson.Pagination?.TotalPages ?? 1;
+    response.Models.AddRange(responseJson.Data!);
     for (var i = 2; i <= totalPages; i++)
     {
         responseJson = await client.GetFromJsonAsync<ArtificialAnalysisResponse>($"https://artificialanalysis.ai/api/v2/language/models/free?page={i}");
-        response.Models.AddRange(responseJson.Data!.Where(x => x.ArtificialAnalysisIntelligenceIndexCost is not null));
+        if (responseJson?.Data is null) return Results.Problem("The model provider returned an incomplete catalog.", statusCode: 502);
+        if (responseJson.IntelligenceIndexVersion?.ToString() != response.IntelligenceIndexVersion?.ToString())
+            return Results.Problem("Benchmark version changed during catalog pagination.", statusCode: 502);
+        response.Models.AddRange(responseJson.Data);
     }
     response.Models = response.Models.DistinctBy(x => x.Id).ToList();
     response.Models.ForEach(item =>
     {
-        item.Name = item.Name.Replace("Adaptive Reasoning, ", "").Replace(" Effort", "").Trim();
+        item.Name = item.Name?.Replace("Adaptive Reasoning, ", "").Replace(" Effort", "").Trim();
     });
 
 #if DEBUG

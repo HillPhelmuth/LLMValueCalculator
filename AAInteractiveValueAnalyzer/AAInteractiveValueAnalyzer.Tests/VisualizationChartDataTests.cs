@@ -44,7 +44,7 @@ public sealed class VisualizationChartDataTests
     }
 
     [Fact]
-    public void CreateCostBreakdown_OmitsUnavailableLatencyAndInvalidCosts()
+    public void CreateCostBreakdown_PreservesUnknownModelCost()
     {
         var breakdown = VisualizationChartData.CreateCostBreakdown(Result(
             "model",
@@ -53,12 +53,12 @@ public sealed class VisualizationChartDataTests
             economicCost: 0,
             modelCost: double.NaN,
             latencyCost: double.NaN,
-            criticalCost: -10));
+            criticalCost: 10));
 
         Assert.Null(breakdown.LatencyCostUsd);
-        Assert.Equal(0, breakdown.ModelCostUsd);
-        Assert.Equal(0, breakdown.CriticalFailureCostUsd);
-        Assert.Equal(0, breakdown.TotalEconomicCostUsd);
+        Assert.True(double.IsNaN(breakdown.ModelCostUsd));
+        Assert.Equal(10, breakdown.CriticalFailureCostUsd);
+        Assert.True(double.IsNaN(breakdown.TotalEconomicCostUsd));
     }
 
     [Fact]
@@ -214,6 +214,8 @@ public sealed class VisualizationChartDataTests
         ExpectedReviewCostUsd = reviewCost,
         ExpectedRetryOverheadUsd = retryCost,
         ExpectedLatencyCostUsd = latencyCost,
+        LatencyIsPriced = true,
+        FullSuccessBenefitPerThousandTasksUsd = expectedValue + economicCost,
         ExpectedCriticalFailureCostUsd = criticalCost,
         ExpectedBenignFailureCostUsd = benignCost,
         ExpectedTotalDirectCostUsd = economicCost

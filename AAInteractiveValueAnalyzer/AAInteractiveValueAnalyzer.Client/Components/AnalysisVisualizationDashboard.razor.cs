@@ -26,13 +26,13 @@ public partial class AnalysisVisualizationDashboard
         new(ChartKind.CostAnatomy, "Cost · Stacked anatomy", "Compare the top-value contenders' direct, retry, latency, and failure-cost composition."),
         new(ChartKind.CostPareto, "Decision · Cost/intelligence Pareto", "Find low-cost, high-capability models along the Pareto-optimal frontier."),
         new(ChartKind.ProviderDrilldown, "Interactive · Provider drilldown", "Click a provider, then click a model to inspect its result."),
-        new(ChartKind.ValueCandlestick, "Financial · Value candlesticks", "Read downside, direct spend, net EV, and gross benefit as OHLC-style envelopes."),
+        new(ChartKind.ValueCandlestick, "Financial · Value candlesticks", "Read downside, direct spend, net EV, and gross benefit as accounting envelopes, not confidence intervals."),
         new(ChartKind.SelectedWaterfall, "Financial · Selected-model waterfall", "Reconcile gross expected benefit through every cost component to net EV."),
-        new(ChartKind.ProviderBoxPlot, "Statistical · Provider box plots", "Compare each provider's EV distribution, quartiles, whiskers, and mean."),
+        new(ChartKind.ProviderBoxPlot, "Statistical · Provider box plots", "Compare each provider's modeled EV across catalog configurations, not prediction uncertainty."),
         new(ChartKind.ModelRadar, "Profile · Model radar", "Compare the selected model with the cohort median across six normalized dimensions."),
         new(ChartKind.ReliabilityRange, "Quality · Reliability uplift", "Show the lift from one attempt to the configured retry policy."),
-        new(ChartKind.SuccessBullet, "Quality · Success targets", "Rank model success against a 95% reference target with bullet charts."),
-        new(ChartKind.EligibilityFunnel, "Quality · Eligibility funnel", "Follow the cohort through value, success, safety, and eligibility gates."),
+        new(ChartKind.SuccessBullet, "Quality · Success targets", "Rank model success against the configured success target with bullet charts."),
+        new(ChartKind.EligibilityFunnel, "Quality · Eligibility funnel", "Follow the cohort through configured success, safety, eligibility, and positive-value gates."),
         new(ChartKind.ProviderOpportunity, "Portfolio · Provider opportunity", "Show each provider's share of positive expected value."),
         new(ChartKind.ValueHeatmap, "Statistical · Model heatmap", "Compare the strongest models across value, quality, cost, speed, and risk.")
     ];
@@ -45,6 +45,8 @@ public partial class AnalysisVisualizationDashboard
     private IReadOnlyList<VisualizationPoint> _rankedByValue = [];
     private IReadOnlyList<VisualizationPoint> _rankedByCost = [];
     private IReadOnlyList<ProviderOption> _providers = [];
+    private IReadOnlyDictionary<string, string> _providerColors = new Dictionary<string, string>(StringComparer.CurrentCultureIgnoreCase);
+    private IReadOnlyList<ProviderPointSeries> _providerSeries = [];
     private IReadOnlyList<VisualizationPoint> _paretoFrontier = [];
     private IReadOnlyList<ProviderPointSeries> _paretoProviders = [];
     private IReadOnlyList<AttractiveRegionDatum> _attractiveRegion = [];
@@ -53,6 +55,7 @@ public partial class AnalysisVisualizationDashboard
     private IReadOnlyList<ProviderDatum> _providerData = [];
     private IReadOnlyList<DrilldownDatum> _drilldownData = [];
     private IReadOnlyList<CandleDatum> _candles = [];
+    private IReadOnlyList<ProviderCandleSeries> _candleSeries = [];
     private IReadOnlyList<WaterfallDatum> _waterfall = [];
     private double _waterfallAxisMinimum;
     private double _waterfallAxisMaximum = 1;
@@ -61,6 +64,7 @@ public partial class AnalysisVisualizationDashboard
     private IReadOnlyList<RadarDatum> _medianRadar = [];
     private IReadOnlyList<RangeDatum> _reliabilityRanges = [];
     private IReadOnlyList<BulletDatum> _bulletData = [];
+    private IReadOnlyList<ProviderBulletSeries> _bulletSeries = [];
     private IReadOnlyList<FunnelDatum> _funnelData = [];
     private IReadOnlyList<ProviderShareDatum> _providerShares = [];
     private IReadOnlyList<ModelHeatmapRow> _heatmapRows = [];
@@ -79,6 +83,9 @@ public partial class AnalysisVisualizationDashboard
         ?? _allPoints.FirstOrDefault(point => point.Key == _selectedKey);
 
     private ChartOption ActiveChart => ChartOptions.First(option => option.Kind == _selectedChart);
+    private bool UsesProviderColors => _selectedChart is ChartKind.ValueFrontier or ChartKind.CostValue
+        or ChartKind.CostAnatomy or ChartKind.ProviderDrilldown or ChartKind.ValueCandlestick
+        or ChartKind.ReliabilityRange or ChartKind.SuccessBullet;
     private bool SupportsPointLabels => _selectedChart is ChartKind.ValueFrontier or ChartKind.CostValue or ChartKind.CostPareto;
     private double CostChartHeight => Math.Max(560, 90 + _rankedByCost.Count * 27);
     private double RangeChartHeight => Math.Max(560, 90 + _reliabilityRanges.Count * 27);
@@ -133,6 +140,13 @@ public partial class AnalysisVisualizationDashboard
             ? _allPoints.Where(point => point.Result.IsEligible).ToArray()
             : _allPoints;
 
+        _providerColors = _allPoints
+            .Select(point => point.Result.Model.Provider)
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(provider => provider, StringComparer.CurrentCultureIgnoreCase)
+            .Select((provider, index) => new { Provider = provider, Color = ProviderPalette[index % ProviderPalette.Length] })
+            .ToDictionary(item => item.Provider, item => item.Color, StringComparer.CurrentCultureIgnoreCase);
+
         _providers = filterablePoints
             .GroupBy(point => point.Result.Model.Provider, StringComparer.CurrentCultureIgnoreCase)
             .Select(group => new ProviderOption(group.Key, group.Count()))
@@ -170,6 +184,7 @@ public partial class AnalysisVisualizationDashboard
             .ThenBy(point => point.Key, StringComparer.Ordinal)
             .ToArray();
 
+        _providerSeries = BuildProviderPointSeries(_points);
         BuildProviderData();
         BuildParetoFrontierData();
         BuildPointLabelLookups();
@@ -232,14 +247,7 @@ public partial class AnalysisVisualizationDashboard
         }
 
         _paretoFrontier = VisualizationChartData.FindCostIntelligenceFrontier(plottable);
-        _paretoProviders = plottable
-            .GroupBy(point => point.Result.Model.Provider, StringComparer.CurrentCultureIgnoreCase)
-            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
-            .Select(group => new ProviderPointSeries(
-                group.Key,
-                ProviderColor(group.Key),
-                group.OrderBy(point => point.TotalEconomicCostUsd).ThenBy(point => point.Key, StringComparer.Ordinal).ToArray()))
-            .ToArray();
+        _paretoProviders = BuildProviderPointSeries(plottable, point => point.TotalEconomicCostUsd);
 
         var logCosts = plottable.Select(point => point.LogEconomicCost).Order().ToArray();
         var intelligence = plottable.Select(point => point.AdjustedIntelligence).Order().ToArray();
@@ -253,14 +261,39 @@ public partial class AnalysisVisualizationDashboard
         ];
     }
 
-    private string ProviderColor(string provider)
-    {
-        var index = _providers
-            .Select((item, position) => (item, position))
-            .FirstOrDefault(candidate => string.Equals(candidate.item.Name, provider, StringComparison.CurrentCultureIgnoreCase))
-            .position;
-        return ProviderPalette[Math.Abs(index) % ProviderPalette.Length];
-    }
+    private IReadOnlyList<ProviderPointSeries> BuildProviderPointSeries(
+        IEnumerable<VisualizationPoint> points,
+        Func<VisualizationPoint, double>? orderBy = null) =>
+        points
+            .GroupBy(point => point.Result.Model.Provider, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(group => new ProviderPointSeries(
+                group.Key,
+                ProviderColor(group.Key),
+                (orderBy is null
+                    ? group.OrderBy(point => point.Key, StringComparer.Ordinal)
+                    : group.OrderBy(orderBy).ThenBy(point => point.Key, StringComparer.Ordinal))
+                    .ToArray()))
+            .ToArray();
+
+    private string ProviderColor(string provider) =>
+        _providerColors.TryGetValue(provider, out var color) ? color : ProviderPalette[0];
+
+    private string[] ProviderFills(IEnumerable<VisualizationPoint> points) =>
+        points.Select(point => ProviderColor(point.Result.Model.Provider)).ToArray();
+
+    private string[] DrilldownFills =>
+        _drilldownData.Select(item => ProviderColor(item.Provider)).ToArray();
+
+    private string[] ReliabilityFills =>
+        _reliabilityRanges.Select(item => ProviderColor(item.Provider)).ToArray();
+
+    private string[] ProviderShareFills =>
+        _providerShares
+            .Select(item => string.Equals(item.Provider, "Other providers", StringComparison.Ordinal)
+                ? "#69726c"
+                : ProviderColor(item.Provider))
+            .ToArray();
 
     private void BuildPointLabelLookups()
     {
@@ -286,19 +319,26 @@ public partial class AnalysisVisualizationDashboard
             .Reverse()
             .Select((point, index) =>
             {
-                var directSpend = -Math.Max(0, point.Result.ExpectedTotalDirectCostUsd);
+                var directSpend = -Math.Max(0, point.Result.DirectCostPerThousandTasksUsd);
                 var totalDownside = -point.TotalEconomicCostUsd;
                 var netValue = point.ExpectedValueUsd;
-                var grossBenefit = point.ExpectedValueUsd + point.TotalEconomicCostUsd;
+                var grossBenefit = point.Result.Economics.GrossBenefit;
                 return new CandleDatum(
                     point.Key,
                     index,
                     ShortName(point.Result.Model.DisplayName, 20),
+                    point.Result.Model.Provider,
                     Math.Min(Math.Min(totalDownside, directSpend), netValue),
                     directSpend,
                     Math.Max(Math.Max(grossBenefit, directSpend), netValue),
                     netValue);
             })
+            .ToArray();
+
+        _candleSeries = _candles
+            .GroupBy(candle => candle.Provider, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(group => new ProviderCandleSeries(group.Key, ProviderColor(group.Key), group.ToArray()))
             .ToArray();
     }
 
@@ -339,6 +379,7 @@ public partial class AnalysisVisualizationDashboard
             .Select(point => new RangeDatum(
                 point.Key,
                 ShortName(point.Result.Model.DisplayName, 28),
+                point.Result.Model.Provider,
                 point.Result.SingleAttemptSuccessRate * 100,
                 point.Result.EffectiveSuccessRate * 100,
                 point.Result.ExpectedAttempts))
@@ -349,22 +390,28 @@ public partial class AnalysisVisualizationDashboard
             .Select(point => new BulletDatum(
                 point.Key,
                 ShortName(point.Result.Model.DisplayName, 28),
+                point.Result.Model.Provider,
                 point.Result.EffectiveSuccessRate * 100,
-                95,
+                Summary.RequiredSuccessRate * 100,
                 100))
             .Reverse()
             .ToArray();
 
+        _bulletSeries = _bulletData
+            .GroupBy(item => item.Provider, StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(group => new ProviderBulletSeries(group.Key, ProviderColor(group.Key), group.ToArray()))
+            .ToArray();
+
         IEnumerable<VisualizationPoint> gate = _points;
         var funnel = new List<FunnelDatum> { new("Analyzed", _points.Count) };
-        gate = gate.Where(point => point.ExpectedValueUsd > 0);
-        funnel.Add(new("Positive EV", gate.Count()));
-        gate = gate.Where(point => point.Result.EffectiveSuccessRate >= 0.8);
-        funnel.Add(new("≥80% success", gate.Count()));
-        gate = gate.Where(point => point.Result.CriticalFailureRate <= 0.02);
-        funnel.Add(new("≤2% critical risk", gate.Count()));
+        gate = gate.Where(point => point.Result.EffectiveSuccessRate >= Summary.RequiredSuccessRate);
+        funnel.Add(new($"≥{Summary.RequiredSuccessRate:P0} success", gate.Count()));
+        gate = gate.Where(point => point.Result.CriticalFailureRate <= Summary.AllowedCriticalFailureRate);
+        funnel.Add(new($"≤{Summary.AllowedCriticalFailureRate:P1} critical risk", gate.Count()));
         gate = gate.Where(point => point.Result.IsEligible);
         funnel.Add(new("Eligible", gate.Count()));
+        funnel.Add(new("Eligible + positive EV", gate.Count(point => point.ExpectedValueUsd > 0)));
         _funnelData = funnel;
     }
 
@@ -380,7 +427,7 @@ public partial class AnalysisVisualizationDashboard
         var capability = _points.Select(point => point.AdjustedIntelligence).Order().ToArray();
         var success = _points.Select(point => point.EffectiveSuccessRate).Order().ToArray();
         var expectedValue = _points.Select(point => point.ExpectedValueUsd).Order().ToArray();
-        var directCost = _points.Select(point => point.Result.ExpectedTotalDirectCostUsd).Order().ToArray();
+        var directCost = _points.Select(point => point.Result.DirectCostPerThousandTasksUsd).Order().ToArray();
         var latency = _points
             .Where(point => point.Result.Model.HasLatencyData)
             .Select(point => point.ExpectedLatencySeconds)
@@ -392,7 +439,7 @@ public partial class AnalysisVisualizationDashboard
         _heatmapRows = _points
             .OrderByDescending(point => point.ExpectedValueUsd)
             .ThenByDescending(point => point.EffectiveSuccessRate)
-            .ThenBy(point => point.Result.ExpectedTotalDirectCostUsd)
+            .ThenBy(point => point.Result.DirectCostPerThousandTasksUsd)
             .ThenBy(point => point.Key, StringComparer.Ordinal)
             .Take(rowLimit)
             .Select((point, index) => new ModelHeatmapRow(
@@ -401,7 +448,7 @@ public partial class AnalysisVisualizationDashboard
                 DesirabilityScore(capability, point.AdjustedIntelligence),
                 DesirabilityScore(success, point.EffectiveSuccessRate),
                 DesirabilityScore(expectedValue, point.ExpectedValueUsd),
-                DesirabilityScore(directCost, point.Result.ExpectedTotalDirectCostUsd, lowerIsBetter: true),
+                DesirabilityScore(directCost, point.Result.DirectCostPerThousandTasksUsd, lowerIsBetter: true),
                 point.Result.Model.HasLatencyData
                     ? DesirabilityScore(latency, point.ExpectedLatencySeconds, lowerIsBetter: true)
                     : null,
@@ -451,7 +498,7 @@ public partial class AnalysisVisualizationDashboard
             return;
         }
 
-        var grossBenefit = selected.ExpectedValueUsd + selected.TotalEconomicCostUsd;
+        var grossBenefit = selected.Result.Economics.GrossBenefit;
         _waterfall =
         [
             new("Gross benefit", grossBenefit, false, grossBenefit),
@@ -739,16 +786,18 @@ public partial class AnalysisVisualizationDashboard
     private sealed record ProviderPointSeries(string Provider, string Color, IReadOnlyList<VisualizationPoint> Points);
     private sealed record AttractiveRegionDatum(double LogCost, double MinimumIntelligence, double MaximumIntelligence);
     private sealed record DrilldownDatum(string Label, string Provider, string? Key, double Value, int ModelCount);
-    private sealed record CandleDatum(string Key, int Index, string Model, double Low, double Open, double High, double Close);
+    private sealed record CandleDatum(string Key, int Index, string Model, string Provider, double Low, double Open, double High, double Close);
+    private sealed record ProviderCandleSeries(string Provider, string Color, IReadOnlyList<CandleDatum> Candles);
     private sealed record WaterfallDatum(string Label, double Amount, bool IsSummary, double DisplayAmount);
     private sealed record BoxPlotDatum(string Provider, double Low, double Q1, double Median, double Q3, double High, double Mean, int Count);
     private sealed record RadarDatum(string Metric, double Score);
     private sealed record RadarMetric(string Name, Func<VisualizationPoint, double> Selector, bool Invert);
-    private sealed record RangeDatum(string Key, string Model, double FirstAttempt, double Effective, double ExpectedAttempts)
+    private sealed record RangeDatum(string Key, string Model, string Provider, double FirstAttempt, double Effective, double ExpectedAttempts)
     {
         public double Uplift => Math.Max(0, Effective - FirstAttempt);
     }
-    private sealed record BulletDatum(string Key, string Model, double Success, double Target, double Maximum);
+    private sealed record BulletDatum(string Key, string Model, string Provider, double Success, double Target, double Maximum);
+    private sealed record ProviderBulletSeries(string Provider, string Color, IReadOnlyList<BulletDatum> Bullets);
     private sealed record FunnelDatum(string Stage, int Count);
     private sealed record ProviderShareDatum(string Provider, double Value);
     private sealed record ModelHeatmapRow(

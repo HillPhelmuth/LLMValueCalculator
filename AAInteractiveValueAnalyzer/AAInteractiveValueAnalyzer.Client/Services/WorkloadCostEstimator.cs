@@ -15,6 +15,13 @@ namespace AAInteractiveValueAnalyzer.Client.Services;
 /// </remarks>
 public static class WorkloadCostEstimator
 {
+    public const string FitIdentity = "nine-benchmark-median-cost-fit-v1";
+    public const string FitBenchmarkVersion = "Unknown (not recorded with source CSV)";
+    public static string CompatibilityWarning(CatalogProvenance catalog) =>
+        $"Cost-fit compatibility is unverified: {FitIdentity} uses nine fixed benchmark weights; " +
+        $"its index version is {FitBenchmarkVersion}. Catalog version: {catalog.BenchmarkVersionDisplay}. " +
+        "The fitted approximation is retained; it has not been refitted to this catalog.";
+
     private const double Intercept = -3.353501142634787;
     private const double ToolCoefficient = 1.486516783720942;
     private const double ReasoningCoefficient = 2.553114585277491;

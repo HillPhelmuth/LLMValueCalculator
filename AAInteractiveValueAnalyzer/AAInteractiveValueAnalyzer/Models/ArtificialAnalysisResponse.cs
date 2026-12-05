@@ -8,7 +8,7 @@ public class ArtificialAnalysisResponse
     public string? Tier { get; set; }
 
     [JsonPropertyName("intelligence_index_version")]
-    public double IntelligenceIndexVersion { get; set; }
+    public System.Text.Json.JsonElement? IntelligenceIndexVersion { get; set; }
 
     [JsonPropertyName("pagination")]
     public Pagination? Pagination { get; set; }
@@ -29,7 +29,7 @@ public class ModelData
     public string? Slug { get; set; }
 
     [JsonPropertyName("release_date")]
-    public string ReleaseDate { get; set; }
+    public string? ReleaseDate { get; set; }
 
     [JsonPropertyName("model_creator")]
     public ModelCreator? ModelCreator { get; set; }
@@ -43,8 +43,8 @@ public class ModelData
     [JsonPropertyName("pricing")]
     public Pricing? Pricing { get; set; }
 
-    [JsonPropertyName("performance")]
-    public Performance? Performance { get; set; }
+    [JsonPropertyName("performance_v3")]
+    public PerformanceV3? PerformanceV3 { get; set; }
 }
 
 public class ArtificialAnalysisIntelligenceIndexCost
@@ -73,7 +73,21 @@ public class Evaluations
 
     [JsonPropertyName("artificial_analysis_agentic_index")]
     public double? ArtificialAnalysisAgenticIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_finance_and_accounting_index")]
+    public double? ArtificialAnalysisFinanceAndAccountingIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_strategy_and_ops_index")]
+    public double? ArtificialAnalysisStrategyAndOpsIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_legal_index")]
+    public double? ArtificialAnalysisLegalIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_healthcare_and_medical_index")]
+    public double? ArtificialAnalysisHealthcareAndMedicalIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_engineering_index")]
+    public double? ArtificialAnalysisEngineeringIndex { get; set; }
+    [JsonPropertyName("artificial_analysis_research_index")]
+    public double? ArtificialAnalysisEconomicsIndex { get; set; }
 }
+
+
 
 public class ModelCreator
 {
@@ -84,19 +98,13 @@ public class ModelCreator
     public string? Name { get; set; }
 }
 
-public class Performance
+public class PerformanceV3
 {
-    [JsonPropertyName("median_output_tokens_per_second")]
-    public double? MedianOutputTokensPerSecond { get; set; }
+    [JsonPropertyName("mean_time_to_first_answer_token_seconds")]
+    public double? MeanTimeToFirstAnswerTokenSeconds { get; set; }
 
-    [JsonPropertyName("median_time_to_first_token_seconds")]
-    public double? MedianTimeToFirstTokenSeconds { get; set; }
-
-    [JsonPropertyName("median_time_to_first_answer_token_seconds")]
-    public double? MedianTimeToFirstAnswerTokenSeconds { get; set; }
-
-    [JsonPropertyName("median_end_to_end_response_time_seconds")]
-    public double? MedianEndToEndResponseTimeSeconds { get; set; }
+    [JsonPropertyName("mean_output_tokens_per_second")]
+    public double? MeanOutputTokensPerSecond { get; set; }
 }
 
 public class Pricing
@@ -131,6 +139,9 @@ public class Pagination
 
 public class AllModelsResponse
 {
+    [JsonPropertyName("intelligence_index_version")]
+    public System.Text.Json.JsonElement? IntelligenceIndexVersion { get; set; }
+
     [JsonPropertyName("models")]
     public List<ModelData> Models { get; set; } = [];
 }

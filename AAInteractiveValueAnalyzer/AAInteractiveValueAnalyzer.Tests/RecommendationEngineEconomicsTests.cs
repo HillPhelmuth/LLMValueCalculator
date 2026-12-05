@@ -12,9 +12,9 @@ public class RecommendationEngineEconomicsTests
     {
         var inputs = new UseCaseInputs();
 
-        Assert.Equal(2, inputs.BusinessValuePerThousandSuccessesUsd);
-        Assert.Equal(1, inputs.AcceptableValuePerThousandSuccessesUsd);
-        Assert.Equal(0.25, inputs.BenignFailureCostPerThousandFailuresUsd);
+        Assert.Equal(500, inputs.BusinessValuePerThousandSuccessesUsd);
+        Assert.Equal(100, inputs.AcceptableValuePerThousandSuccessesUsd);
+        Assert.Equal(25, inputs.BenignFailureCostPerThousandFailuresUsd);
     }
 
     [Fact]

@@ -34,11 +34,12 @@ else if (ActiveModalResult is not null)
                 <div>
                     <h2 id="result-details-title">@ActiveModalTitle</h2>
                     <p>@ActiveModalResult.Model.DisplayName</p>
+                    <p>Comparison deltas are this model minus the cheapest eligible model. Positive spend or failure-loss changes mean additional cost; positive net-value difference favors this model.</p>
                 </div>
                 <button type="button" class="icon-button close-button" title="Close additional data" aria-label="Close additional data" @onclick="CloseAdditionalData">x</button>
             </div>
             <div class="data-modal-grid">
-                @foreach (var metric in BuildAdditionalMetrics(ActiveModalResult))
+                @foreach (var metric in BuildAdditionalMetrics(ActiveModalResult).Concat(AnalysisEvidenceFields.ForDisplay(summary, ActiveModalResult)))
                 {
                     <div class="modal-metric">
                         <span>@metric.Key</span>
@@ -50,7 +51,7 @@ else if (ActiveModalResult is not null)
             {
                 <div class="data-modal-section">
                     <h3>Model notes</h3>
-                    @* <p>@ActiveModalResult.Model.Notes</p> *@
+                    <p>@ActiveModalResult.Model.Notes</p>
                 </div>
             }
             <div class="data-modal-section">
@@ -78,7 +79,7 @@ else if (ActiveModalResult is not null)
         <a class="command-brand" href="/" aria-label="Model Value Analyzer home">
             <span class="command-mark" aria-hidden="true">Λ</span>
             <span>Model Value Analyzer</span>
-            <small><span class="live-dot" aria-hidden="true"></span> Live · @Inputs.TaskCategory.DisplayName()</small>
+            <small><span class="live-dot" aria-hidden="true"></span> @summary.Catalog.Source · @Inputs.TaskCategory.DisplayName()</small>
         </a>
         <button type="button" class="command-button secondary configure-command" onclick="document.getElementById('scenario-configuration').setAttribute('open','')">
             <span class="button-icon configure-icon" aria-hidden="true">⚙</span>
@@ -107,11 +108,35 @@ else if (ActiveModalResult is not null)
 
 <section class="command-metrics" aria-label="Analysis summary">
     <article><span>Eligible models</span><strong>@summary.EligibleResults.Count <small>of @summary.Results.Count</small></strong></article>
-    <article><span>Effective difficulty</span><strong>@summary.EffectiveDifficulty.ToString("0.0") <small>idx</small></strong></article>
-    <article class="accent-metric"><span>Best EV / 1k</span><strong>@MetricCurrency(summary.BestExpectedValue?.ExpectedValuePerTaskUsd) <small>@MetricModel(summary.BestExpectedValue)</small></strong></article>
-    <article><span>Run cost / 1k</span><strong>@MetricCurrency(summary.BestExpectedValue?.ExpectedTotalDirectCostUsd) <small>@MetricAttempts(summary.BestExpectedValue)</small></strong></article>
+    <article><span>Modeled difficulty</span><strong>@summary.EffectiveDifficulty.ToString("0.0") <small>points</small></strong></article>
+    <article class="accent-metric"><span>Best EV / 1k</span><strong>@MetricCurrency(summary.BestExpectedValue?.ExpectedValuePerThousandTasksUsd) <small>@MetricModel(summary.BestExpectedValue)</small></strong></article>
+    <article><span>Run cost / 1k</span><strong>@MetricCurrency(summary.BestExpectedValue?.DirectCostPerThousandTasksUsd) <small>@MetricAttempts(summary.BestExpectedValue)</small></strong></article>
     @* <article><span>Spread vs cheapest</span><strong>@BestEvSpread(summary) <small>EV delta</small></strong></article> *@
 </section>
+
+@if (summary.AllEligibleModelsHaveNegativeValue)
+{
+    <p class="evidence-warning" role="status">Every eligible model has negative expected value under these assumptions. Meeting quality constraints does not make the workload economically worthwhile.</p>
+}
+<details class="analysis-evidence">
+    <summary>Difficulty and benchmark evidence · @summary.Catalog.Source</summary>
+    <p>Difficulty uses modeled points, not the published intelligence index. Base @summary.BaseDifficulty.ToString("0.0") points:</p>
+    <ul>
+        @foreach (var factor in summary.DifficultyContributions)
+        {
+            <li>@factor.Label: @factor.PercentOfBase.ToString("+0.##;-0.##;0")% of base = @factor.Points.ToString("+0.###;-0.###;0") points</li>
+        }
+    </ul>
+    <p>Before clamping: @summary.PreClampDifficulty.ToString("0.###"). Final: @summary.EffectiveDifficulty.ToString("0.###") points (limited to 0–100).</p>
+    <p>Equivalent published intelligence index: @summary.EquivalentRawIntelligence.ToString("0.##"). This is the capability-curve midpoint, not your required-success threshold. The error floor lowers single-attempt success at the midpoint below 50%; retries change effective success.</p>
+    <p>Representative-eval flags, eval-set size, and the supplied-context/RAG flag are informational in the current estimator. They do not directly change success. Describe actual context using the Context control. Coding and agentic indices appear in model details as separate evidence; only the general index drives the current success prior.</p>
+    <p>Catalog source: @summary.Catalog.Source. Retrieved (UTC): @(summary.Catalog.RetrievedAtUtc?.ToString("u") ?? "Unknown"). Benchmark version: @summary.Catalog.BenchmarkVersionDisplay. Bundled fallback: @(summary.Catalog.IsFallback ? "Yes" : "No").</p>
+    <p class="snapshot-identity">Snapshot SHA-256: @summary.Catalog.SnapshotIdentity</p>
+    <p>@summary.CostFitCompatibilityWarning</p>
+    <p>Cost fit: @WorkloadCostEstimator.FitIdentity. Fixed benchmark weights: @string.Join(", ", WorkloadCostEstimator.BenchmarkReferences.Select(x => $"{x.Benchmark} {x.IntelligenceIndexWeightPercent:0.##}%")). This is a fitted cost approximation, not measured workload spend.</p>
+    <p>Latency uses Artificial Analysis's mean time to first answer token, multiplied by expected attempts. It includes reasoning before the answer starts, not the time to finish the response. The bundled snapshot has no first-answer timings. Cost adjustments do not change latency. Success, outcome quality, and failure severity are planning assumptions; benchmark scores are neither success percentages nor IQ measurements.</p>
+    <a href="https://artificialanalysis.ai/methodology" target="_blank" rel="noopener noreferrer">Artificial Analysis methodology</a>
+</details>
 
 <details id="scenario-configuration" class="config-drawer">
     <summary class="visually-hidden">Configure scenario</summary>
@@ -236,7 +261,7 @@ else if (ActiveModalResult is not null)
 
     <label class="compact-field">
         <div class="field-label-row">
-            <span>Sensitivity</span>
+            <span>Curve sensitivity</span>
             <button type="button" class="icon-button help-button" title="Explain sensitivity" aria-label='@GetFieldHelpAriaLabel("sensitivity")' @onclick='() => ShowFieldHelp("sensitivity")' @onclick:stopPropagation="true" @onclick:preventDefault="true">?</button>
         </div>
         <select @bind="Inputs.DifficultySensitivity" @bind:after="Update">
@@ -561,7 +586,7 @@ else if (ActiveModalResult is not null)
 
 <div class="dense-section decision-rule-inline">
     <strong>Decision rule</strong>
-    <p>Eligible models must clear both hard constraints. Ranking uses <code>EV/1k = 1000 * (blendedValue * success - criticalCost * criticalRate - benignCost * benignRate) - directBatchCost - latencyBatchCost</code>.</p>
+    <p>Eligible models must clear success, critical-failure, and any configured latency constraints. Ranking uses <code>EV/1k = fullValuePer1k * fullRate + acceptableValuePer1k * acceptableRate - 1000 * criticalCostPerIncident * criticalRate - benignCostPer1k * benignRate - directCostPer1k - latencyCostPer1k</code>.</p>
 </div>
 <div class="drawer-actions">
     <button type="button" class="secondary-button" disabled="@IsAnalyzing" @onclick="ResetDefaults">Reset defaults</button>
@@ -661,7 +686,15 @@ else if (ActiveModalResult is not null)
     {
         <div class="empty-state dense-empty-state">
             <h3>No eligible model</h3>
-            <p>Lower the target threshold, reduce difficulty, improve validation, or add grounding before choosing from the current catalog.</p>
+            @if ((Inputs.LatencyCostPerSecondUsd > 0 || !double.IsPositiveInfinity(Inputs.MaxAcceptableLatencySeconds))
+                && !summary.Results.Any(result => result.Model.HasLatencyData))
+            {
+                <p>No models in this catalog have first-answer timing. Clear the first-answer wait cost and cap to compare models without a latency constraint.</p>
+            }
+            else
+            {
+                <p>No model meets the configured constraints. Review the exclusion reasons and validate your assumptions against representative tasks before changing thresholds.</p>
+            }
         </div>
     }
     else if (topRecommendations.Count == 0)
@@ -764,9 +797,9 @@ else if (ActiveModalResult is not null)
                         <th scope="col">
                             <button type="button"
                                     class="sort-header-button num @(RecommendationSort.ColumnKey == "latency" ? "active" : null)"
-                                    aria-label="Sort recommendations by expected latency seconds"
+                                    aria-label="Sort recommendations by estimated first-answer wait"
                                     @onclick='() => ToggleSort(true, "latency")'>
-                                <span>Latency</span>
+                                <span>First-answer wait</span>
                                 <span class="sort-indicator">@GetSortIndicator(RecommendationSort, "latency")</span>
                             </button>
                         </th>
@@ -849,7 +882,7 @@ else if (ActiveModalResult is not null)
                         }
                         @if (IsColumnVisible(VisibleRecommendationColumns, "direct"))
                         {
-                            <td class="num">@Currency(item.result.ExpectedTotalDirectCostUsd)</td>
+                            <td class="num">@Currency(item.result.DirectCostPerThousandTasksUsd)</td>
                         }
                         @if (IsColumnVisible(VisibleRecommendationColumns, "latency"))
                         {
@@ -857,7 +890,7 @@ else if (ActiveModalResult is not null)
                         }
                         @if (IsColumnVisible(VisibleRecommendationColumns, "costsuccess"))
                         {
-                            <td class="num">@Currency(item.result.CostPerSuccessfulTaskUsd)</td>
+                            <td class="num">@Currency(item.result.CostPerThousandSuccessfulTasksUsd)</td>
                         }
                         @if (IsColumnVisible(VisibleRecommendationColumns, "successdollar"))
                         {
@@ -865,8 +898,8 @@ else if (ActiveModalResult is not null)
                         }
                         @if (IsColumnVisible(VisibleRecommendationColumns, "ev"))
                         {
-                            <td class="num ev-value @(item.result.ExpectedValuePerTaskUsd >= 0 ? "positive" : "negative")">
-                                <strong>@Currency(item.result.ExpectedValuePerTaskUsd)</strong>
+                            <td class="num ev-value @(item.result.ExpectedValuePerThousandTasksUsd >= 0 ? "positive" : "negative")">
+                                <strong>@Currency(item.result.ExpectedValuePerThousandTasksUsd)</strong>
                                 <span class="ev-track" aria-hidden="true"><span class="ev-bar" style="width: @GetEvBarWidth(item.result, topRecommendations)"></span></span>
                             </td>
                         }
@@ -972,10 +1005,10 @@ else
             <th scope="col">
                 <button type="button"
                         class="sort-header-button num @(ComparisonSort.ColumnKey == "intel" ? "active" : null)"
-                        aria-label="Sort comparison table by adjusted intelligence"
+                        aria-label="Sort comparison table by modeled capability"
                         title="Adjusted intelligence of the model"
                         @onclick='() => ToggleSort(false, "intel")'>
-                    <span>Adj IQ</span>
+                    <span>Modeled capability</span>
                     <span class="sort-indicator">@GetSortIndicator(ComparisonSort, "intel")</span>
                 </button>
             </th>
@@ -1082,9 +1115,9 @@ else
             <th scope="col">
                 <button type="button"
                         class="sort-header-button num @(ComparisonSort.ColumnKey == "latency" ? "active" : null)"
-                        aria-label="Sort comparison table by expected latency seconds"
+                        aria-label="Sort comparison table by estimated first-answer wait"
                         @onclick='() => ToggleSort(false, "latency")'>
-                    <span>Latency</span>
+                    <span>First-answer wait</span>
                     <span class="sort-indicator">@GetSortIndicator(ComparisonSort, "latency")</span>
                 </button>
             </th>
@@ -1224,15 +1257,15 @@ else
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "modelcost"))
             {
-                <td class="num">@Currency(item.ExpectedModelCostUsd)</td>
+                <td class="num">@Currency(item.ModelCostPerThousandTasksUsd)</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "review"))
             {
-                <td class="num">@Currency(item.ExpectedReviewCostUsd)</td>
+                <td class="num">@Currency(item.ReviewCostPerThousandTasksUsd)</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "retry"))
             {
-                <td class="num">@Currency(item.ExpectedRetryOverheadUsd)</td>
+                <td class="num">@Currency(item.RetryCostPerThousandTasksUsd)</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "latency"))
             {
@@ -1244,19 +1277,19 @@ else
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "critfail"))
             {
-                <td class="num">@(item.Model.HasCostData ? Currency(item.ExpectedCriticalFailureCostUsd) : "n/a")</td>
+                <td class="num">@(item.Model.HasCostData ? Currency(item.CriticalFailureLossPerThousandTasksUsd) : "n/a")</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "benignfail"))
             {
-                <td class="num">@(item.Model.HasCostData ? Currency(item.ExpectedBenignFailureCostUsd) : "n/a")</td>
+                <td class="num">@(item.Model.HasCostData ? Currency(item.BenignFailureLossPerThousandTasksUsd) : "n/a")</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "direct"))
             {
-                <td class="num">@Currency(item.ExpectedTotalDirectCostUsd)</td>
+                <td class="num">@Currency(item.DirectCostPerThousandTasksUsd)</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "costsuccess"))
             {
-                <td class="num">@Currency(item.CostPerSuccessfulTaskUsd)</td>
+                <td class="num">@Currency(item.CostPerThousandSuccessfulTasksUsd)</td>
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "successdollar"))
             {
@@ -1264,8 +1297,8 @@ else
             }
             @if (IsColumnVisible(VisibleComparisonColumns, "ev"))
             {
-                <td class="num ev-value @(item.ExpectedValuePerTaskUsd >= 0 ? "positive" : "negative")">
-                    <strong>@Currency(item.ExpectedValuePerTaskUsd)</strong>
+                <td class="num ev-value @(item.ExpectedValuePerThousandTasksUsd >= 0 ? "positive" : "negative")">
+                    <strong>@Currency(item.ExpectedValuePerThousandTasksUsd)</strong>
                     <span class="ev-track" aria-hidden="true"><span class="ev-bar" style="width: @GetEvBarWidth(item, comparisonRows)"></span></span>
                 </td>
             }

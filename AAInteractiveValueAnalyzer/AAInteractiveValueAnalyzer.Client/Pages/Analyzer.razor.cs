@@ -118,7 +118,7 @@ public partial class Analyzer
             1181);
     }
 
-    
+
     // The engine stores "no latency ceiling" as PositiveInfinity, which does not round-trip through a
     // number input. This proxy presents an empty box for "no limit" and treats 0 or blank the same
     // way, so the UI never has to render or parse infinity.
@@ -351,7 +351,7 @@ public partial class Analyzer
         Inputs.LastAppliedTaskCategory = Inputs.TaskCategory;
     }
 
-    
+
 
     private void ToggleColumn(HashSet<string> visibleColumns, string key, bool isChecked)
     {
@@ -476,15 +476,15 @@ public partial class Analyzer
             "single" => OrderBy(items, item => item.SingleAttemptSuccessRate, sort.Descending),
             "critical" => OrderBy(items, item => item.CriticalFailureRate, sort.Descending),
             "attempts" => OrderBy(items, item => item.ExpectedAttempts, sort.Descending),
-            "modelcost" => OrderBy(items, item => item.ExpectedModelCostUsd, sort.Descending),
-            "review" => OrderBy(items, item => item.ExpectedReviewCostUsd, sort.Descending),
-            "retry" => OrderBy(items, item => item.ExpectedRetryOverheadUsd, sort.Descending),
+            "modelcost" => OrderBy(items, item => item.ModelCostPerThousandTasksUsd, sort.Descending),
+            "review" => OrderBy(items, item => item.ReviewCostPerThousandTasksUsd, sort.Descending),
+            "retry" => OrderBy(items, item => item.RetryCostPerThousandTasksUsd, sort.Descending),
             "latency" => OrderBy(items, item => item.Model.HasLatencyData ? item.ExpectedLatencySeconds : (sort.Descending ? double.NegativeInfinity : double.PositiveInfinity), sort.Descending),
-            "latcost" => OrderBy(items, item => item.Model.HasLatencyData ? item.ExpectedLatencyCostUsd : (sort.Descending ? double.NegativeInfinity : double.PositiveInfinity), sort.Descending),
-            "critfail" => OrderBy(items, item => item.ExpectedCriticalFailureCostUsd, sort.Descending),
-            "benignfail" => OrderBy(items, item => item.ExpectedBenignFailureCostUsd, sort.Descending),
-            "direct" => OrderBy(items, item => item.ExpectedTotalDirectCostUsd, sort.Descending),
-            "costsuccess" => OrderBy(items, item => item.CostPerSuccessfulTaskUsd, sort.Descending),
+            "latcost" => OrderBy(items, item => item.Model.HasLatencyData ? item.LatencyCostPerThousandTasksUsd : (sort.Descending ? double.NegativeInfinity : double.PositiveInfinity), sort.Descending),
+            "critfail" => OrderBy(items, item => item.CriticalFailureLossPerThousandTasksUsd, sort.Descending),
+            "benignfail" => OrderBy(items, item => item.BenignFailureLossPerThousandTasksUsd, sort.Descending),
+            "direct" => OrderBy(items, item => item.DirectCostPerThousandTasksUsd, sort.Descending),
+            "costsuccess" => OrderBy(items, item => item.CostPerThousandSuccessfulTasksUsd, sort.Descending),
             "successdollar" => OrderBy(items, item => item.SuccessPerDollar, sort.Descending),
             "status" => sort.Descending
                 ? items.OrderByDescending(item => item.IsEligible)
@@ -492,7 +492,7 @@ public partial class Analyzer
             "why" => sort.Descending
                 ? items.OrderByDescending(item => item.RecommendationReason, StringComparer.CurrentCultureIgnoreCase)
                 : items.OrderBy(item => item.RecommendationReason, StringComparer.CurrentCultureIgnoreCase),
-            _ => OrderBy(items, item => item.ExpectedValuePerTaskUsd, sort.Descending)
+            _ => OrderBy(items, item => item.ExpectedValuePerThousandTasksUsd, sort.Descending)
         };
 
         if (useEligibilityTieBreak && sort.ColumnKey != "status")
@@ -501,9 +501,9 @@ public partial class Analyzer
         }
 
         return ordered
-            .ThenByDescending(item => item.ExpectedValuePerTaskUsd)
+            .ThenByDescending(item => item.ExpectedValuePerThousandTasksUsd)
             .ThenByDescending(item => item.EffectiveSuccessRate)
-            .ThenBy(item => item.ExpectedTotalDirectCostUsd)
+            .ThenBy(item => item.DirectCostPerThousandTasksUsd)
             .ThenBy(item => item.Model.DisplayName, StringComparer.CurrentCultureIgnoreCase);
     }
 
@@ -608,18 +608,18 @@ public partial class Analyzer
             return "—";
         }
 
-        return Currency(summary.BestExpectedValue.ExpectedValuePerTaskUsd - summary.CheapestEligible.ExpectedValuePerTaskUsd);
+        return Currency(summary.BestExpectedValue.ExpectedValuePerThousandTasksUsd - summary.CheapestEligible.ExpectedValuePerThousandTasksUsd);
     }
 
     private static string GetEvBarWidth(RecommendationResult item, IEnumerable<RecommendationResult> visibleRows)
     {
-        var maximum = visibleRows.Select(row => Math.Max(0, row.ExpectedValuePerTaskUsd)).DefaultIfEmpty(0).Max();
-        if (maximum <= 0 || item.ExpectedValuePerTaskUsd <= 0)
+        var maximum = visibleRows.Select(row => Math.Max(0, row.ExpectedValuePerThousandTasksUsd)).DefaultIfEmpty(0).Max();
+        if (maximum <= 0 || item.ExpectedValuePerThousandTasksUsd <= 0)
         {
             return "0%";
         }
 
-        var width = Math.Clamp(item.ExpectedValuePerTaskUsd / maximum * 100, 0, 100);
+        var width = Math.Clamp(item.ExpectedValuePerThousandTasksUsd / maximum * 100, 0, 100);
         return width.ToString("0.#", CultureInfo.InvariantCulture) + "%";
     }
 
@@ -640,7 +640,7 @@ public partial class Analyzer
     private static string LatencyCost(RecommendationResult item)
     {
         return item.Model.HasLatencyData
-            ? Currency(item.ExpectedLatencyCostUsd)
+            ? Currency(item.LatencyCostPerThousandTasksUsd)
             : "n/a";
     }
 
@@ -675,6 +675,8 @@ public partial class Analyzer
             csv.Append(',').Append(EscapeCsv(column.Label));
         }
 
+        foreach (var field in AnalysisEvidenceFields.For(Summary, null))
+            csv.Append(',').Append(EscapeCsv(field.Key));
         csv.AppendLine();
 
         foreach (var item in items)
@@ -685,6 +687,8 @@ public partial class Analyzer
                 csv.Append(',').Append(EscapeCsv(GetComparisonCsvValue(column.Key, item)));
             }
 
+            foreach (var field in AnalysisEvidenceFields.For(Summary, item))
+                csv.Append(',').Append(EscapeCsv(field.Value));
             csv.AppendLine();
         }
 
@@ -705,23 +709,23 @@ public partial class Analyzer
     {
         return columnKey switch
         {
-            "intel" => $"{item.AdjustedIntelligence:0.0} ({item.CapabilityIndexName})",
+            "intel" => $"{item.AdjustedIntelligence:0.0} (modeled capability; transformed general index)",
             "aacost" => BatchCurrency(item.Model.CostPerAaTaskUsd),
             "success" => Percent(item.EffectiveSuccessRate),
             "single" => Percent(item.SingleAttemptSuccessRate),
             "critical" => Percent(item.CriticalFailureRate, 2),
             "attempts" => Number(item.ExpectedAttempts, "0.00"),
-            "modelcost" => Currency(item.ExpectedModelCostUsd),
-            "review" => Currency(item.ExpectedReviewCostUsd),
-            "retry" => Currency(item.ExpectedRetryOverheadUsd),
+            "modelcost" => Currency(item.ModelCostPerThousandTasksUsd),
+            "review" => Currency(item.ReviewCostPerThousandTasksUsd),
+            "retry" => Currency(item.RetryCostPerThousandTasksUsd),
             "latency" => LatencySeconds(item),
             "latcost" => LatencyCost(item),
-            "critfail" => item.Model.HasCostData ? Currency(item.ExpectedCriticalFailureCostUsd) : "n/a",
-            "benignfail" => item.Model.HasCostData ? Currency(item.ExpectedBenignFailureCostUsd) : "n/a",
-            "direct" => Currency(item.ExpectedTotalDirectCostUsd),
-            "costsuccess" => Currency(item.CostPerSuccessfulTaskUsd),
+            "critfail" => item.Model.HasCostData ? Currency(item.CriticalFailureLossPerThousandTasksUsd) : "n/a",
+            "benignfail" => item.Model.HasCostData ? Currency(item.BenignFailureLossPerThousandTasksUsd) : "n/a",
+            "direct" => Currency(item.DirectCostPerThousandTasksUsd),
+            "costsuccess" => Currency(item.CostPerThousandSuccessfulTasksUsd),
             "successdollar" => Number(item.SuccessPerDollar, "0.00"),
-            "ev" => Currency(item.ExpectedValuePerTaskUsd),
+            "ev" => Currency(item.ExpectedValuePerThousandTasksUsd),
             "status" => item.IsEligible ? "Eligible" : "Excluded",
             _ => string.Empty
         };
@@ -848,40 +852,41 @@ public partial class Analyzer
             tags.Add("Best success/$");
         }
 
+        if (item.HasNegativeExpectedValue) tags.Add("Negative EV");
         return tags;
     }
 
     private static string BuildCostBreakdown(RecommendationResult item)
     {
-        return $"Auto {Number(item.WorkloadCostMultiplier, "0.000")}x × manual {Number(item.ManualCostMultiplier, "0.000")}x = {Number(item.EffectiveCostMultiplier, "0.000")}x | Model/1k {Currency(item.ExpectedModelCostUsd)} | Review/1k {Currency(item.ExpectedReviewCostUsd)} | Retry/1k {Currency(item.ExpectedRetryOverheadUsd)}";
+        return $"Auto {Number(item.WorkloadCostMultiplier, "0.000")}x × manual {Number(item.ManualCostMultiplier, "0.000")}x = {Number(item.EffectiveCostMultiplier, "0.000")}x | Model/1k {Currency(item.ModelCostPerThousandTasksUsd)} | Review/1k {Currency(item.ReviewCostPerThousandTasksUsd)} | Retry/1k {Currency(item.RetryCostPerThousandTasksUsd)}";
     }
 
     private static IReadOnlyList<KeyValuePair<string, string>> BuildAdditionalMetrics(RecommendationResult item)
     {
         return
         [
-            new("Capability basis", $"{item.CapabilityIndexName}: {item.RawCapabilityScore:0.0}"),
+            new("General index used for success", $"{item.CapabilityIndexName}: {item.RawCapabilityScore:0.0}"),
             new("Single-attempt success", Percent(item.SingleAttemptSuccessRate)),
             new("Effective success", Percent(item.EffectiveSuccessRate)),
             new("Realized full-success share", Percent(item.RealizedGoodOutcomeShare)),
             new("Blended value / 1k successes", Currency(item.BlendedValuePerThousandSuccessesUsd)),
             new("Critical-failure rate", Percent(item.CriticalFailureRate, 2)),
             new("Expected attempts", Number(item.ExpectedAttempts, "0.00")),
-            new("Automatic workload cost factor", Number(item.WorkloadCostMultiplier, "0.000") + "x"),
+            new("Fitted workload cost approximation", Number(item.WorkloadCostMultiplier, "0.000") + "x"),
             new("Manual AA adjustment", Number(item.ManualCostMultiplier, "0.000") + "x"),
             new("Combined model-cost factor", Number(item.EffectiveCostMultiplier, "0.000") + "x"),
-            new("Expected model cost / 1k tasks", Currency(item.ExpectedModelCostUsd)),
-            new("Expected review cost / 1k tasks", Currency(item.ExpectedReviewCostUsd)),
-            new("Expected retry overhead / 1k tasks", Currency(item.ExpectedRetryOverheadUsd)),
-            new("Expected direct cost / 1k tasks", Currency(item.ExpectedTotalDirectCostUsd)),
-            new("Expected latency / task", LatencySeconds(item)),
+            new("Expected model cost / 1k tasks", Currency(item.ModelCostPerThousandTasksUsd)),
+            new("Expected review cost / 1k tasks", Currency(item.ReviewCostPerThousandTasksUsd)),
+            new("Expected retry overhead / 1k tasks", Currency(item.RetryCostPerThousandTasksUsd)),
+            new("Expected direct cost / 1k tasks", Currency(item.DirectCostPerThousandTasksUsd)),
+            new("Estimated first-answer wait (s/task)", LatencySeconds(item)),
             new("Expected latency cost / 1k tasks", LatencyCost(item)),
-            new("Expected critical-failure cost / 1k tasks", item.Model.HasCostData ? Currency(item.ExpectedCriticalFailureCostUsd) : "n/a"),
-            new("Expected benign-failure cost / 1k tasks", item.Model.HasCostData ? Currency(item.ExpectedBenignFailureCostUsd) : "n/a"),
-            new("Worst-case (critical) failure cost / 1k tasks", item.Model.HasCostData ? Currency(item.WorstCaseFailureCostUsd) : "n/a"),
-            new("Cost per 1k successful tasks", Currency(item.CostPerSuccessfulTaskUsd)),
+            new("Expected critical-failure cost / 1k tasks", item.Model.HasCostData ? Currency(item.CriticalFailureLossPerThousandTasksUsd) : "n/a"),
+            new("Expected benign-failure cost / 1k tasks", item.Model.HasCostData ? Currency(item.BenignFailureLossPerThousandTasksUsd) : "n/a"),
+
+            new("Cost per 1k successful tasks", Currency(item.CostPerThousandSuccessfulTasksUsd)),
             new("Success per dollar", Number(item.SuccessPerDollar, "0.00")),
-            new("Expected value / 1k tasks", Currency(item.ExpectedValuePerTaskUsd))
+            new("Expected value / 1k tasks", Currency(item.ExpectedValuePerThousandTasksUsd))
         ];
     }
 }

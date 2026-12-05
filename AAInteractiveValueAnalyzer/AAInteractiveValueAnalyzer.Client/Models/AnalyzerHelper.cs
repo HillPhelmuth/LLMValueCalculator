@@ -18,9 +18,9 @@ public static class AnalyzerHelper
             "Selects the closest workload family and unlocks its preset defaults plus category-specific guidance.",
             "Changes the category prior, the default baseline inputs, and any category-specific adjustment or warning logic."),
         ["sensitivity"] = new FieldHelp(
-            "Sensitivity",
+            "Success-curve sensitivity",
             "Controls how sharply model success falls as difficulty rises.",
-            "Sets tau in the success curve. Lower tau makes small difficulty changes matter more; higher tau smooths them out."),
+            "Soft uses a gradual transition, Normal the default, and Sharp a steeper transition. This changes an assumed success curve, not the model configuration or reasoning effort."),
         ["context"] = new FieldHelp(
             "Context",
             "Describes how much source material the model must handle and how noisy that material is.",
@@ -52,7 +52,7 @@ public static class AnalyzerHelper
         ["base-difficulty"] = new FieldHelp(
             "Base difficulty",
             "Sets the starting difficulty before workload and category adjustments are applied.",
-            "Sets the workload's baseline on the 0-100 difficulty scale. Context, reasoning, domain, tool, verifiability, output, and category adjustments are percentages of this value."),
+            "Sets the workload's baseline on a modeled 0-100 point scale, distinct from the published intelligence index. Context, reasoning, domain, tool, verifiability, output, and category adjustments are percentages of this value."),
         ["deterministic-validation"] = new FieldHelp(
             "Deterministic validation",
             "Signals that outputs can be checked programmatically instead of only by human review.",
@@ -90,7 +90,7 @@ public static class AnalyzerHelper
             "Defines how much of overall failure probability counts as critical.",
             "Raises or lowers the modeled critical-failure rate without changing success probability."),
         ["aa-task-multiplier"] = new FieldHelp(
-            "Manual cost and latency adjustment",
+            "Manual benchmark cost adjustment",
             "Applies a manual adjustment to the cost-per-task total after the automatic workload cost factor fitted from Artificial Analysis benchmark medians.",
             "Multiplies the automatic factor derived from Context, Reasoning, and Tool use before expected model cost, direct cost, cost per 1,000 successful tasks, and expected value are computed."),
         ["value-per-success"] = new FieldHelp(
@@ -99,16 +99,16 @@ public static class AnalyzerHelper
             "Sets the full-value end of the partial-credit blend. For a 1,000-task batch, the blended per-1,000-success value is prorated by the effective success rate rather than charged once per successful task."),
         ["acceptable-value"] = new FieldHelp(
             "Value per 1,000 partial successes",
-            "Business value captured by 1,000 partial successes -- usable outputs that do not qualify as full successes, as is common in summarization, research, or extraction that erodes rather than fails cleanly. Defaults to half the full-success value.",
+            "Business value captured by 1,000 partial successes -- usable outputs that do not qualify as full successes, as is common in summarization, research, or extraction that erodes rather than fails cleanly.",
             "Sets the lower end of the partial-credit blend. The full- and partial-success values are weighted by the realized full-success share, then prorated by the model's effective success rate."),
         ["good-share"] = new FieldHelp(
             "Full success share",
             "The baseline percentage of successful outcomes that count as full successes rather than partial successes. This is modified higher or lower based on how far the model clears the difficulty bar, so comfortable models realize more full successes than marginal ones with the same pass rate.",
-            "At 100 every successful outcome is treated as a full success and the blend equals the value per 1,000 full successes. Below 100, partial successes receive partial credit and model headroom can change the realized blend."),
+            "The model-headroom adjustment applies even at a baseline of 100%; the realized share is clamped between 0% and 100%. Partial successes receive the configured acceptable value."),
         ["failure-cost"] = new FieldHelp(
             "Critical failure cost",
             "Economic loss assigned to a critical (genuinely harmful) failed task -- a wrong answer that reached a customer, an irreversible action, or a silent error that propagated. This is the expensive tail of failure.",
-            "Charged against expected value at the modeled critical-failure rate, which every guardrail (silent-failure risk, deterministic validation, human approval, agentic exposure) acts on. Also drives the worst-case failure cost metric."),
+            "Charged against expected value at the modeled critical-failure rate, which every guardrail (silent-failure risk, deterministic validation, human approval, agentic exposure) acts on. Also drives expected critical-failure loss; this is not a worst-case bound."),
         ["benign-failure-cost"] = new FieldHelp(
             "Cost per 1,000 benign failures",
             "Economic loss assigned to 1,000 non-critical failed tasks -- failures that were caught and retried or otherwise discarded cheaply.",
@@ -123,12 +123,12 @@ public static class AnalyzerHelper
             "Raises expected direct cost for the modeled 1,000-task batch as expected attempts increase."),
         ["latency-cost"] = new FieldHelp(
             "Latency cost per second",
-            "The dollar value of one second of end-to-end wait per task. Set this for interactive or customer-facing work where a user is blocked while the model responds; leave it at 0 for batch work where nothing waits on any single task.",
-            "Multiplied by each model's end-to-end latency after the automatic workload factor and manual AA adjustment, then by expected attempts before it is subtracted from expected value. A smaller combined factor lowers both model cost and expected latency; retries increase both. Models with no published latency data are excluded while this is above 0 rather than treated as instant."),
+            "The dollar value of one second of waiting for the answer to start. Set this for interactive or customer-facing work where a user is blocked while the model responds; leave it at 0 for batch work where nothing waits on any single task.",
+            "Multiplied by the benchmark mean time to first answer token and expected attempts, then by 1,000 tasks. This is a latency proxy; cost multipliers do not change it. Models with no published latency data are excluded while this is above 0 rather than treated as instant."),
         ["max-latency"] = new FieldHelp(
             "Maximum latency",
-            "The longest acceptable end-to-end response time per task, in seconds. Leave blank for no limit.",
-            "Acts as a hard eligibility threshold, like required success: a model whose cost-adjusted expected latency exceeds this is excluded. Models with no published latency data are excluded while a limit is set, rather than passing the gate by default.")
+            "The longest acceptable estimated wait for the answer to start per task, in seconds, including expected attempts. Leave blank for no limit.",
+            "Acts as a hard eligibility threshold, like required success: a model whose benchmark latency proxy including expected attempts exceeds this is excluded. Models with no published latency data are excluded while a limit is set, rather than passing the gate by default.")
     };
 
     public static readonly IReadOnlyList<TableColumn> RecommendationColumns =
@@ -140,13 +140,13 @@ public static class AnalyzerHelper
         new("single", "1-attempt", false),
         new("critical", "Crit. fail", false),
         new("attempts", "Exp. tries", false),
-        new("latency", "Latency", false),
+        new("latency", "First-answer wait (s/task)", false),
         new("costsuccess", "Cost/1k success", false),
         new("successdollar", "Success/$", false)
     ];
     public static readonly IReadOnlyList<TableColumn> ComparisonColumns =
     [
-        new("intel", "Capability", true),
+        new("intel", "Modeled capability", true),
         new("aacost", "AA/1k", true),
         new("success", "Success", true),
         new("direct", "Direct/1k", true),
@@ -158,7 +158,7 @@ public static class AnalyzerHelper
         new("modelcost", "Model/1k", false),
         new("review", "Review/1k", false),
         new("retry", "Retry/1k", false),
-        new("latency", "Latency", false),
+        new("latency", "First-answer wait (s/task)", false),
         new("latcost", "Latency/1k", false),
         new("critfail", "Crit fail/1k", false),
         new("benignfail", "Benign fail/1k", false),

@@ -14,8 +14,8 @@ public sealed record ModelProfile(
     double IntelligenceIndex,
     double? CostPerAaTaskUsd,
     string Notes = "",
-    double? EndToEndResponseSeconds = null,
-    double? OutputTokensPerSecond = null,
+    double? MeanTimeToFirstAnswerTokenSeconds = null,
+    double? MeanOutputTokensPerSecond = null,
     double? CodingIndex = null,
     double? AgenticIndex = null)
 {
@@ -23,21 +23,13 @@ public sealed record ModelProfile(
 
     public bool HasCostData => CostPerAaTaskUsd is > 0;
 
-    public bool HasLatencyData => EndToEndResponseSeconds is > 0;
+    public bool HasLatencyData => MeanTimeToFirstAnswerTokenSeconds is > 0;
 
     public bool HasCodingIndex => CodingIndex is >= 0;
 
     public bool HasAgenticIndex => AgenticIndex is >= 0;
 
-    public double CapabilityIndexFor(TaskCategoryOption category) => category switch
-    {
-        TaskCategoryOption.CodeGeneration when HasCodingIndex => IntelligenceIndex,
-        TaskCategoryOption.AgenticWorkflow when HasAgenticIndex => IntelligenceIndex,
-        _ => IntelligenceIndex
-    };
-
-    public string CapabilityIndexNameFor(TaskCategoryOption category) => category switch
-    {
-        _ => "Artificial Analysis Intelligence Index"
-    };
+    // Only the general index is calibrated to the current success prior.
+    public double CapabilityIndexFor(TaskCategoryOption category) => IntelligenceIndex;
+    public string CapabilityIndexNameFor(TaskCategoryOption category) => "Artificial Analysis Intelligence Index";
 }
